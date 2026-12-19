@@ -45,3 +45,39 @@ Loghub revision. The offline and server partitions matched in both runs.
 
 The template run meets both targets. Some distinct labels still share an
 incident, so the result does not imply perfect separation.
+
+## Event schema v2
+
+The v2 replay uses lowercase Loghub system names and omits HTTP status, route,
+request ID and duration. The service registry starts with only the demo rows.
+The seven-system replay auto-registers the real systems. For Android the source
+omits the year, so the adapter retains the supplied date and time in attributes
+and uses replay time for the required event timestamp.
+
+| Realistic replay | V1 with template grouping | V2 with template grouping |
+| --- | ---: | ---: |
+| Accepted | 3,573 / 3,573 | 3,573 / 3,573 |
+| Real system names used as services | 0 | 7 |
+| Events carrying synthetic HTTP fields | 3,573 | 0 |
+| Incidents / true templates | 118 / 123 | 118 / 123 |
+| Grouping accuracy | 0.9930 | 0.9930 |
+| Offline grouping matched server | Yes | Yes |
+| IP / username-like / hostname matches after redaction | 765 / 666 / 2 | 765 / 666 / 2 |
+
+The message audit counts regex matches. Template masking leaves the original
+redacted evidence available. The separate TF-IDF postmortem benchmark retained
+macro precision@3 of 0.011 at the 0.25 threshold and 0.326 without a threshold.
+
+The full v2 load run at concurrency 1 accepted **32,000 / 32,000** lines across
+16 systems in 92.953 seconds (344.3 events/s, p95 5.77 ms). The supplied v1
+report accepted 32,000 / 32,000 at the same concurrency on a different machine.
+This stress workload includes informational records promoted to warning for
+load generation. Only the realistic subset is scored for grouping accuracy.
+
+To reproduce after the quick run, start in `benchmarks/feasibility`.
+
+```sh
+backend="$(cd ../../backend && pwd)"
+"$backend/.venv/bin/python" ingest_eval.py --backend "$backend" --loghub data/loghub \
+  --load-concurrency 1 --out results/local/v2-load.json
+```

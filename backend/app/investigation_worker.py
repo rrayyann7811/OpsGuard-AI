@@ -2,8 +2,9 @@ import asyncio
 import json
 from pathlib import Path
 from sqlalchemy import select
-from app.models import Incident, IncidentEvent, now
+from app.models import Incident, IncidentEvent, Service, now
 from app.investigation_models import Investigation, InvestigationEvent, ACTIVE, TERMINAL
+from app.service_catalog import source_roots
 from app.agent_evidence import RepositoryReader, sanitize
 from app.agent_reports import validate_analysis
 from app.execution_backends import create_adapter, backend_name
@@ -115,6 +116,7 @@ class InvestigationManager:
             finally: self.current=None;self.current_id=None
 
     async def run_one(self,id):
+        token = None
         evidence=[];limitations=[]
         def add(item):
             if len(evidence)>=70: return
@@ -144,6 +146,8 @@ class InvestigationManager:
                 self.update(id,'COLLECTING_EVIDENCE','Reading persisted incident and recent request evidence.')
                 with self.factory() as db:
                     job=db.get(Investigation,id);row=db.get(Incident,job.incident_id)
+                    service = db.get(Service, row.service_name)
+                    token = source_roots.set({row.service_name: service.source_root if service else None})
                     incident={key:getattr(row,key) for key in ('id','service_name','title','error_type','error_message','stack_trace','endpoint','http_status','occurrence_count')}
                     add({'kind':'log','content':json.dumps(incident)})
                     events=db.scalars(select(IncidentEvent).where(IncidentEvent.incident_id==row.id).order_by(IncidentEvent.id.desc()).limit(4))
@@ -220,6 +224,10 @@ class InvestigationManager:
             if backend_name(self.adapter) == 'local-ollama':
                 self.journal(id,{'local_stop_state':'unconfirmed' if self.adapter._unresolved else 'not_running'})
             self.finish_failure(id,'FAILED',code,'Evidence collection, agent execution or report validation failed. No report was accepted.',evidence)
+
+        finally:
+            if token is not None:
+                source_roots.reset(token)
 
     def finish_failure(self,id,status,code,message,evidence):
         with self.factory() as db:

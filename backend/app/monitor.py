@@ -2,21 +2,38 @@ import asyncio
 from datetime import datetime, timezone
 from time import perf_counter
 import httpx
+from sqlalchemy import select
+from app.models import Service
+from app.service_catalog import demo_urls
 
 
 def utc():
     return datetime.now(timezone.utc).isoformat()
 
 
+def unknown(name):
+    return dict(service_name=name, status="Unknown", available=None, last_success=None,
+                last_attempt=None, latency_ms=None, failure_reason=None, consecutive_failures=0)
+
+
 class ServiceMonitor:
-    def __init__(self, settings, transport=None):
+    def __init__(self, settings, transport=None, factory=None):
         self.settings = settings
         self.transport = transport
         self.stop_event = asyncio.Event()
-        self.urls = {name: getattr(settings, name.replace("-service", "_service_url")) for name in ("user-service", "order-service", "payment-service")}
-        self.states = {name: dict(service_name=name, status="Unknown", available=None,
-            last_success=None, last_attempt=None, latency_ms=None, failure_reason=None,
-            consecutive_failures=0) for name in self.urls}
+        self.factory = factory
+        self.states = {}
+        self.refresh()
+
+    def refresh(self):
+        if self.factory:
+            with self.factory() as db:
+                urls = dict(db.execute(select(Service.name, Service.base_url)).all())
+        else:
+            urls = demo_urls(self.settings)
+        self.urls = {name: url for name, url in urls.items() if url}
+        self.states = {name: self.states.get(name, unknown(name)) if url else unknown(name)
+                       for name, url in urls.items()}
 
     async def check(self, client, name, url):
         old = self.states[name]
@@ -43,6 +60,7 @@ class ServiceMonitor:
         self.states[name] = state
 
     async def tick(self, client):
+        self.refresh()
         await asyncio.gather(*(self.check(client, name, url) for name, url in self.urls.items()))
 
     async def run(self):

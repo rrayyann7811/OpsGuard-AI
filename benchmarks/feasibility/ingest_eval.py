@@ -125,17 +125,18 @@ def mask(text):
 
 def opsguard_key(event, grouping):
     from app.incidents import redact, signature
-    ev = dict(event)
+    ev = dict.fromkeys(("endpoint", "http_status", "stack_trace")) | event
     for k in ("error_message", "error_type", "stack_trace", "endpoint"):
         if ev[k] is not None:
             ev[k] = redact(ev[k])
     ev["error_type"] = ev["error_type"].strip()
-    ev["endpoint"] = ev["endpoint"].split("?", 1)[0].split("#", 1)[0]
+    if ev["endpoint"]:
+        ev["endpoint"] = ev["endpoint"].split("?", 1)[0].split("#", 1)[0]
     return grouping.group(ev)[0] if grouping else signature(ev)
 
 
 def masked_key(event):
-    return (event["service_name"], event["error_type"].casefold(), mask(event["error_message"]).casefold(), event["endpoint"])
+    return (event["service_name"], event["error_type"].casefold(), mask(event["error_message"]).casefold(), event.get("endpoint"))
 
 
 def drain_keys(items):
@@ -145,7 +146,7 @@ def drain_keys(items):
     keys = []
     for it in items:
         ev = it["event"]
-        scope = (ev["service_name"], ev["endpoint"])
+        scope = (ev["service_name"], ev.get("endpoint"))
         if scope not in miners:
             cfg = TemplateMinerConfig()
             cfg.profiling_enabled = False

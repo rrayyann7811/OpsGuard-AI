@@ -9,6 +9,15 @@ def now():
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
+class Service(Base):
+    __tablename__ = "services"
+    name: Mapped[str] = mapped_column(String(63), primary_key=True)
+    display_name: Mapped[str] = mapped_column(String(128))
+    base_url: Mapped[str | None] = mapped_column(String(2048))
+    source_root: Mapped[str | None] = mapped_column(String(512))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
 class Incident(Base):
     __tablename__ = "incidents"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
@@ -22,8 +31,8 @@ class Incident(Base):
     error_type: Mapped[str] = mapped_column(String(128))
     error_message: Mapped[str] = mapped_column(Text)
     stack_trace: Mapped[str | None] = mapped_column(Text)
-    endpoint: Mapped[str] = mapped_column(String(512))
-    http_status: Mapped[int] = mapped_column(Integer)
+    endpoint: Mapped[str | None] = mapped_column(String(512))
+    http_status: Mapped[int | None] = mapped_column(Integer)
     first_seen: Mapped[datetime] = mapped_column(DateTime)
     last_seen: Mapped[datetime] = mapped_column(DateTime, index=True)
     occurrence_count: Mapped[int] = mapped_column(Integer, default=1)
@@ -43,9 +52,9 @@ class IncidentEvent(Base):
     event_id: Mapped[str] = mapped_column(String(36), unique=True)
     incident_id: Mapped[str] = mapped_column(ForeignKey("incidents.id"), index=True)
     timestamp: Mapped[datetime] = mapped_column(DateTime, index=True)
-    request_id: Mapped[str] = mapped_column(String(36), index=True)
+    request_id: Mapped[str | None] = mapped_column(String(36), index=True)
     error_type: Mapped[str] = mapped_column(String(128))
     message: Mapped[str] = mapped_column(Text)
-    http_status: Mapped[int] = mapped_column(Integer)
-    duration_ms: Mapped[float] = mapped_column(Float)
+    http_status: Mapped[int | None] = mapped_column(Integer)
+    duration_ms: Mapped[float | None] = mapped_column(Float)
     evidence: Mapped[dict] = mapped_column("metadata", JSON)

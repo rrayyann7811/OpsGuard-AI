@@ -291,3 +291,120 @@ def test_upgrade_old_incidents_twice(tmp_path):
     initialize_database(engine)
     with engine.connect() as db:
         assert db.exec_driver_sql("SELECT id,template,recurrence_of FROM incidents").one() == ("old", None, None)
+
+
+def log_event(**changes):
+    return {"schema_version": "2", "event_id": str(uuid4()), "service_name": "hdfs.worker_2",
+            "timestamp": now().isoformat() + "Z", "error_type": "DataNode",
+            "error_message": "Block lost", "source": "syslog", "level": "WARN", **changes}
+
+
+def test_registry_and_non_http_evidence(api):
+    from app.models import Service
+    client, factory, settings = api
+    settings.auto_register_services = False
+    payload = log_event(count=12, attributes={"token": "private", "port": 9, "busy": True, "ratio": 0.5})
+    assert client.post("/api/incidents/events", headers=HEADERS, json=payload).status_code == 422
+    settings.auto_register_services = True
+    first = post(client, payload)["incident"]
+    settings.auto_register_services = False
+    assert first["occurrence_count"] == 12 and first["severity"] == "medium"
+    assert first["endpoint"] is None and first["http_status"] is None
+    assert post(client, payload)["duplicate"]
+    second = post(client, log_event(level="FATAL", count=3))["incident"]
+    assert second["id"] == first["id"] and second["occurrence_count"] == 15
+    assert post(client, log_event())["incident"]["severity"] == "critical"
+    name = payload["service_name"]
+    assert client.get("/api/incidents", params={"service": name}).json()["total"] == 1
+    history = client.get(f"/api/incidents/{first['id']}/events").json()["items"]
+    assert len(history) == 3 and all(e["duration_ms"] is None and e["request_id"] is None for e in history)
+    attrs = next(e["attributes"] for e in history if e["event_id"] == payload["event_id"])
+    assert attrs == {**payload["attributes"], "token": "[REDACTED]"}
+    registry = {s["service_name"]: s for s in client.get("/api/services").json()["items"]}
+    assert registry[name]["monitored"] is False
+    with factory.begin() as db:
+        row = db.get(Service, name)
+        assert row.base_url is None and row.source_root is None
+        monitor = ServiceMonitor(settings, factory=factory)
+        assert name not in monitor.urls
+        row.base_url = "http://127.0.0.1:3333"
+    monitor.refresh()
+    assert monitor.urls[name] == "http://127.0.0.1:3333"
+
+
+@pytest.mark.parametrize("level,expected", [
+    ("fatal", "critical"), ("CRITICAL", "critical"), ("EMERG", "critical"),
+    ("ALERT", "critical"), ("ERROR", "high"), ("SEVERE", "high"),
+    ("WARN", "medium"), ("WARNING", "medium"),
+])
+def test_level_mapping(api, level, expected):
+    client, _, _ = api
+    assert post(client, log_event(level=level))["incident"]["severity"] == expected
+    assert post(client, log_event(http_status=504))["incident"]["severity"] == "critical"
+
+
+@pytest.mark.parametrize("changes", [
+    {"service_name": "Bad"}, {"service_name": "../a"}, {"service_name": "a"*64},
+    {"count": True}, {"count": 0}, {"count": 1000001}, {"attributes": {"a": []}},
+    {"attributes": {"a": "v"*513}}, {"attributes": {"a"*65: 1}},
+    {"attributes": {str(i): i for i in range(33)}}, {"source": "invalid"},
+    {"level": "DEBUG"}, {"schema_version": 2}, {"severity": "error"},
+])
+def test_v2_invalid(api, changes):
+    response = api[0].post("/api/incidents/events", headers=HEADERS, json=log_event(**changes))
+    assert response.status_code == 422
+
+
+def test_v2_explicit_severity_and_limits(api):
+    payload = log_event(severity="critical", count=1_000_000, attributes={"x"*64: "y"*512})
+    del payload["level"]
+    result = post(api[0], payload)["incident"]
+    assert result["severity"] == "critical" and result["occurrence_count"] == 1_000_000
+
+
+def test_v1_sqlite_migration_preserves_events(tmp_path):
+    from sqlalchemy.schema import CreateTable
+    from sqlalchemy import inspect
+    from app.database import initialize_database
+    engine = create_engine(f"sqlite:///{tmp_path}/previous.db")
+    with engine.begin() as conn:
+        for model in (Incident, IncidentEvent):
+            ddl = str(CreateTable(model.__table__).compile(engine))
+            ddl = ddl.replace("http_status INTEGER,", "http_status INTEGER NOT NULL,")
+            conn.exec_driver_sql(ddl)
+    factory = sessionmaker(bind=engine)
+    with factory.begin() as db:
+        row = Incident(service_name="a", title="a", severity="high", error_signature="abc",
+                       error_type="a", error_message="a", endpoint="/", http_status=500,
+                       first_seen=now(), last_seen=now())
+        db.add(row)
+        db.flush()
+        db.add(IncidentEvent(event_id="old", incident_id=row.id, timestamp=now(), request_id="r",
+                             error_type="a", message="a", http_status=500, duration_ms=1, evidence={"kept": True}))
+    initialize_database(engine)
+    initialize_database(engine)
+    with factory() as db:
+        assert db.scalar(select(IncidentEvent).join(Incident)).evidence == {"kept": True}
+        for table in ("incidents", "incident_events"):
+            assert next(c for c in inspect(engine).get_columns(table) if c["name"] == "http_status")["nullable"]
+
+
+def test_registered_source_scope(tmp_path):
+    from app.agent_evidence import RepositoryReader
+    from app.evidence_export import source_path
+    from app.service_catalog import source_roots
+    folder = tmp_path / "services" / "custom"
+    folder.mkdir(parents=True)
+    (folder / "test.js").write_text("hello")
+    reader = RepositoryReader(tmp_path)
+    token = source_roots.set({"worker": "services/custom", "empty": None, "bad": "services/../outside"})
+    try:
+        assert reader.read("services/custom/test.js", "worker")[0] == "hello"
+        source_path("services/custom/test.js", "worker")
+        for service in ("empty", "bad", "unknown"):
+            with pytest.raises(ValueError):
+                reader.read("services/custom/test.js", service)
+            with pytest.raises(ValueError):
+                source_path("services/custom/test.js", service)
+    finally:
+        source_roots.reset(token)
