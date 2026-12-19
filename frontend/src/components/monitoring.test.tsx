@@ -15,6 +15,8 @@ const incident = {
   severity: 'high',
   status: 'OPEN',
   occurrence_count: 2,
+  template: 'processor rejected <id>',
+  recurrence_of: 'prior',
   first_seen: '2026-11-14T10:00:00Z',
   last_seen: '2026-11-14T10:01:00Z',
   endpoint: '/payments',
@@ -137,6 +139,8 @@ describe('live incident experience', () => {
     await flush();
     expect(host.querySelector('dialog')?.open).toBe(true);
     expect(host.textContent).toContain('request-1');
+    expect(host.textContent).toContain(incident.template);
+    expect(host.querySelector('a[href*=prior]')).toBeTruthy();
     expect(host.textContent).toContain('at process (app.js:10)');
     expect(host.textContent).toContain('Occurrences: 2');
   });

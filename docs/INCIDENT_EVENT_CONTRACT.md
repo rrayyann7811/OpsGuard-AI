@@ -32,8 +32,25 @@ For direct macOS processes use `http://127.0.0.1:8000/api/incidents/events`. For
 
 ## Deduplication
 
-FastAPI generates SHA-256 over service, lowercased error type, normalized message, endpoint, HTTP status and first relevant stack frame. Messages collapse whitespace and replace UUIDs; ordinary numeric evidence remains significant. Stack checkout prefixes and line/column numbers are excluded, and node internal/dependency frames are ignored. This groups related call-site errors while preserving different services, operations and substantive evidence. Stack changes can intentionally split groups.
+In legacy mode FastAPI generates SHA-256 over service, lowercased error type, normalized message, endpoint, HTTP status and first relevant stack frame. Messages collapse whitespace and replace UUIDs; ordinary numeric evidence remains significant. Stack checkout prefixes and line/column numbers are excluded, and node internal/dependency frames are ignored. This groups related call-site errors while preserving different services, operations and substantive evidence. Stack changes can intentionally split groups.
 
 A configurable DEDUP_WINDOW_SECONDS (default 300, bounded 1–86400) uses the latest received event time. Only OPEN/INVESTIGATING incidents qualify. Source timestamps determine first_seen/last_seen through min/max and can arrive out of order. `last_received_at` tracks receipt separately from `updated_at` status changes. The initial incident preserves its first error evidence; each occurrence retains its own evidence in event history.
 
 A unique event_id prevents reinsertions and count inflation, even if the incident is later resolved. The first accepted payload wins for a reused event ID. SQLite BEGIN IMMEDIATE serializes ingestion transactions; incident and event updates commit together. Matching events outside the window or after resolution create a new OPEN incident. Explicit reopening uses the restricted management API and never happens implicitly.
+
+## Template grouping and recurrence
+
+`GROUPING_MODE=template` (default) groups redacted, variable-masked messages
+with a Drain3 miner per service. The signature includes the service, casefolded
+error type, cluster ID, normalized endpoint and top application frame.
+`GROUPING_MODE=legacy` retains the prior signature including HTTP status.
+Grouping mode changes do not rewrite historical signatures.
+
+Incident responses include nullable `template` and `recurrence_of`. The latter
+identifies the previous incident with this signature when a new incident is
+created after resolution or expiry. Existing rows get nulls on startup.
+
+Use a single backend worker. Keep the private, trusted `TEMPLATE_STATE_PATH`
+directory (default `<sqlite database>.templates`) with its database across
+restarts and restore both together. Each service has one snapshot. Losing the
+snapshots can cause cluster IDs to be reused. Never load untrusted snapshots.

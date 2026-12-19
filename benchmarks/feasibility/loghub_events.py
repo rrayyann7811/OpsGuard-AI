@@ -4,6 +4,7 @@ Every adaptation the OpsGuard schema forces on real data is recorded in ADAPTATI
 so the report can say exactly which fields had to be invented.
 """
 import csv
+import re
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -68,6 +69,8 @@ def build(root, systems=None, all_lines=False):
                     continue
                 severity = "warning"
             component = (row.get("Component") or system).strip() or system
+            # ZooKeeper prefixes logger names with numeric connection or worker IDs.
+            component = re.sub(r"^(?:[0-9]+:)+", "", component) or system
             event = {
                 "event_id": str(uuid.uuid4()),
                 "service_name": service,

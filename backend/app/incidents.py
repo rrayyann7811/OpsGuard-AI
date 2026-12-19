@@ -83,7 +83,7 @@ def stamp(value):
 
 
 def incident_json(row):
-    fields = ("id", "service_name", "title", "severity", "status", "error_signature", "error_type", "error_message", "stack_trace", "endpoint", "http_status", "occurrence_count")
+    fields = ("template", "recurrence_of", "id", "service_name", "title", "severity", "status", "error_signature", "error_type", "error_message", "stack_trace", "endpoint", "http_status", "occurrence_count")
     result = {key: getattr(row, key) for key in fields}
     result.update({key: stamp(getattr(row, key)) for key in ("first_seen", "last_seen", "created_at", "updated_at")})
     return result
@@ -97,7 +97,7 @@ def find(db, incident_id):
 
 
 @router.post("/incidents/events", dependencies=[Depends(webhook_auth)])
-def ingest(event: EventInput, db: Session = Depends(get_db)):
+def ingest(request: Request, event: EventInput, db: Session = Depends(get_db)):
     # SQLite write serialization also covers competing first deliveries.
     if db.bind.dialect.name == "sqlite":
         db.connection().exec_driver_sql("BEGIN IMMEDIATE")
@@ -113,19 +113,25 @@ def ingest(event: EventInput, db: Session = Depends(get_db)):
     evidence["error_type"] = evidence["error_type"].strip()
     # Queries and fragments are never part of the route evidence.
     evidence["endpoint"] = evidence["endpoint"].split("?", 1)[0].split("#", 1)[0]
-    sig = signature(evidence)
+    if get_settings().grouping_mode == "legacy":
+        sig, template = signature(evidence), None
+    else:
+        sig, template = request.app.state.grouping.group(evidence)
     received = now()
     cutoff = received - timedelta(seconds=max(1, get_settings().dedup_window_seconds))
     row = db.scalar(select(Incident).where(Incident.error_signature == sig, Incident.status != "RESOLVED", Incident.last_received_at >= cutoff).order_by(Incident.updated_at.desc()).limit(1))
     source_time = event.timestamp.astimezone(timezone.utc).replace(tzinfo=None)
     if row:
+        row.template = template
         row.occurrence_count += 1
         row.first_seen = min(row.first_seen, source_time)
         row.last_seen = max(row.last_seen, source_time)
         row.updated_at = received
         row.last_received_at = received
     else:
-        row = Incident(service_name=event.service_name, title=f"{evidence['error_type']}: {event.service_name}",
+        previous = db.scalar(select(Incident.id).where(Incident.error_signature == sig)
+                             .order_by(Incident.last_received_at.desc()).limit(1))
+        row = Incident(template=template, recurrence_of=previous, service_name=event.service_name, title=f"{evidence['error_type']}: {event.service_name}",
             severity="critical" if event.http_status in (503, 504) else "high" if event.severity == "error" else "medium",
             status="OPEN", error_signature=sig, error_type=evidence["error_type"], error_message=evidence["error_message"],
             stack_trace=evidence["stack_trace"], endpoint=evidence["endpoint"], http_status=event.http_status,

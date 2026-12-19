@@ -102,11 +102,12 @@ def test_window_resolution_and_reopening(api):
         db.commit()
     second = post(client)["incident"]
     assert first["id"] != second["id"]
+    assert second["recurrence_of"] == first["id"]
     url = f"/api/incidents/{second['id']}/status"
     assert client.patch(url, headers=HEADERS, json={"status":"RESOLVED"}).status_code == 409
     for status in ["INVESTIGATING", "RESOLVED"]:
         assert client.patch(url, headers=HEADERS, json={"status":status}).status_code == 200
-    assert post(client)["incident"]["id"] != second["id"]
+    assert post(client)["incident"]["recurrence_of"] == second["id"]
     assert client.patch(url, headers=HEADERS, json={"status":"OPEN"}).json()["incident"]["status"] == "OPEN"
     assert client.patch(url, headers=HEADERS, json={"status":"BAD"}).status_code == 422
     settings.enable_incident_management = False
@@ -211,7 +212,9 @@ def test_source_timestamp_bounds_and_numeric_evidence(api):
     assert second["first_seen"] < first["first_seen"] and second["last_seen"] == first["last_seen"]
     a = post(client, {**event(), "error_message":"Account 123 rejected"})["incident"]
     b = post(client, {**event(), "error_message":"Account 456 rejected"})["incident"]
-    assert a["id"] != b["id"]
+    assert a["id"] == b["id"]
+    history = client.get(f"/api/incidents/{a['id']}/events").json()["items"]
+    assert {e["error_message"] for e in history} == {"Account 123 rejected", "Account 456 rejected"}
 
 
 @pytest.mark.parametrize("mode", ["timeout", "malformed", "wrong-service"])
@@ -243,3 +246,48 @@ def test_management_remote_client_and_cors(api):
     assert response.status_code == 400
     assert 'access-control-allow-origin' not in response.headers
     assert client.patch(f"/api/incidents/{row['id']}/status", headers=HEADERS, json={"status":"INVESTIGATING"}).status_code == 200
+
+
+@pytest.mark.parametrize("left,right", [
+    ("Failed to renew lease for [DFSClient_NONMAPREDUCE_123] for 30 seconds",
+     "Failed to renew lease for [DFSClient_NONMAPREDUCE_999] for 15 seconds"),
+    ("HDFS blk_-12 from 10.2.3.4:8080", "HDFS blk_99 from 192.168.1.1:80"),
+    ("read /var/foo/a.txt at [2001:db8::1]:80", "read /opt/bar/b.txt at ::1"),
+    ("trace 0xabc fedcba987654", "trace 0xdef 0123456789ab"),
+])
+def test_variable_templates(api, left, right):
+    client, _, _ = api
+    first = post(client, {**event(), "error_message": left, "endpoint": "/foo/123"})["incident"]
+    second = post(client, {**event(), "error_message": right, "endpoint": f"/foo/{uuid4()}"})["incident"]
+    assert first["template"] and first["id"] == second["id"]
+    assert post(client, {**event(), "error_message": "Out of memory"})["incident"]["id"] != first["id"]
+
+
+def test_legacy_signatures(api):
+    client, _, settings = api
+    settings.grouping_mode = "legacy"
+    payload = {**event(), "error_message": "request 123"}
+    first = post(client, payload)["incident"]
+    assert first["template"] is None and first["error_signature"] == signature(payload)
+    assert post(client, {**event(), "error_message": "request 456"})["incident"]["id"] != first["id"]
+
+
+def test_restart_preserves_clusters(tmp_path):
+    from app.grouping import Grouping
+    group = Grouping(tmp_path)
+    group.group(event())
+    payload = {**event(), "error_message": "read failed at 123"}
+    expected = group.group(payload)
+    assert Grouping(tmp_path).group(payload) == expected
+
+
+def test_upgrade_old_incidents_twice(tmp_path):
+    from app.database import initialize_database
+    engine = create_engine(f"sqlite:///{tmp_path}/old.db")
+    with engine.begin() as db:
+        db.exec_driver_sql("CREATE TABLE incidents (id TEXT PRIMARY KEY)")
+        db.exec_driver_sql("INSERT INTO incidents VALUES ('old')")
+    initialize_database(engine)
+    initialize_database(engine)
+    with engine.connect() as db:
+        assert db.exec_driver_sql("SELECT id,template,recurrence_of FROM incidents").one() == ("old", None, None)

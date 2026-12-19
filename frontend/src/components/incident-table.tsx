@@ -47,6 +47,17 @@ export function IncidentDetails({ id }: { id: string }) {
             <br />
             Error type: {item.error_type}
           </p>
+          {item.template && (
+            <>
+              <h3>Message template</h3>
+              <pre>{item.template}</pre>
+            </>
+          )}
+          {item.recurrence_of && (
+            <a href={`/incidents?incident=${encodeURIComponent(item.recurrence_of)}`}>
+              Previous incident {item.recurrence_of}
+            </a>
+          )}
           <h3>Error evidence</h3>
           <pre>
             {item.error_message}
@@ -117,9 +128,11 @@ export function IncidentTable({ compact = false }: { compact?: boolean }) {
   );
   useEffect(() => {
     if (compact) return;
+    const previous = new URLSearchParams(window.location.search).get('incident');
     const selectedService = new URLSearchParams(window.location.search).get('service');
     let active = true;
     queueMicrotask(() => {
+      if (active && previous) inspect(previous);
       if (
         active &&
         selectedService &&

@@ -16,6 +16,8 @@ class Incident(Base):
     title: Mapped[str] = mapped_column(String(256))
     severity: Mapped[str] = mapped_column(String(16), index=True)
     status: Mapped[str] = mapped_column(String(16), default="OPEN", index=True)
+    template: Mapped[str | None] = mapped_column(Text)
+    recurrence_of: Mapped[str | None] = mapped_column(String(36))
     error_signature: Mapped[str] = mapped_column(String(64), index=True)
     error_type: Mapped[str] = mapped_column(String(128))
     error_message: Mapped[str] = mapped_column(Text)

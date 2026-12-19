@@ -40,7 +40,7 @@ class Server:
         self.db = self.workdir / "opsguard.db"
 
     def __enter__(self):
-        env = {**os.environ, "DATABASE_URL": f"sqlite:///{self.db}", "INCIDENT_WEBHOOK_TOKEN": TOKEN,
+        env = {**os.environ, "TEMPLATE_STATE_PATH": str(self.workdir / "templates"), "DATABASE_URL": f"sqlite:///{self.db}", "INCIDENT_WEBHOOK_TOKEN": TOKEN,
                "MONITOR_ENABLED": "false", "AGENT_EXECUTION_ENABLED": "false", "AGENT_MANAGED_ENABLED": "false",
                "AGENT_MANAGED_HTTP_ENABLED": "false", "QDRANT_PATH": str(self.workdir / "qdrant")}
         self.proc = subprocess.Popen([str(self.backend / ".venv/bin/python"), "-m", "uvicorn", "app.main:app",
@@ -123,7 +123,7 @@ def mask(text):
     return " ".join(text.split())
 
 
-def opsguard_key(event):
+def opsguard_key(event, grouping):
     from app.incidents import redact, signature
     ev = dict(event)
     for k in ("error_message", "error_type", "stack_trace", "endpoint"):
@@ -131,7 +131,7 @@ def opsguard_key(event):
             ev[k] = redact(ev[k])
     ev["error_type"] = ev["error_type"].strip()
     ev["endpoint"] = ev["endpoint"].split("?", 1)[0].split("#", 1)[0]
-    return signature(ev)
+    return grouping.group(ev)[0] if grouping else signature(ev)
 
 
 def masked_key(event):
@@ -183,7 +183,7 @@ def per_system(items, pred):
     return out
 
 
-def window_simulation(items, window_s=300):
+def window_simulation(items, signatures, window_s=300):
     """Re-run OpsGuard's dedup rule using the logs' real timestamps as arrival times.
 
     A matching unresolved incident absorbs an event only if its last arrival was within window_s.
@@ -197,7 +197,7 @@ def window_simulation(items, window_s=300):
         its.sort(key=lambda it: it["source_ts"])
         last, incidents, sigs = {}, 0, set()
         for it in its:
-            sig = opsguard_key(it["event"])
+            sig = signatures[it["event"]["event_id"]]
             sigs.add(sig)
             ts = it["source_ts"].timestamp()
             if sig not in last or ts - last[sig] > window_s:
@@ -251,7 +251,11 @@ def main():
     server_pred = [inc for _, inc in accepted]
     truth = [it["label"] for it in acc_items]
 
-    offline = [opsguard_key(it["event"]) for it in acc_items]
+    from app.grouping import Grouping
+    from app.config import get_settings
+    grouping = Grouping() if get_settings().grouping_mode == "template" else None
+    offline = [opsguard_key(it["event"], grouping) for it in acc_items]
+    signatures = {it["event"]["event_id"]: sig for it, sig in zip(acc_items, offline)}
     # sanity: offline re-implementation must reproduce server grouping exactly
     report["offline_matches_server"] = metrics.adjusted_rand_score(server_pred, offline) == 1.0 and len(set(offline)) == len(set(server_pred))
     masked = [masked_key(it["event"]) for it in acc_items]
@@ -274,7 +278,7 @@ def main():
         msgs = [it["event"]["error_message"] for it in acc_items if it["label"] == label][:3]
         examples.append({"true_template": label, "incidents_created": len(preds), "sample_messages": msgs})
     report["worst_oversplits"] = examples
-    report["dedup_window_simulation"] = window_simulation(acc_items)
+    report["dedup_window_simulation"] = window_simulation(acc_items, signatures)
     report["redaction_audit"] = redaction_audit(acc_items)
 
     if not args.skip_load:
