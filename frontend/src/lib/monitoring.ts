@@ -7,6 +7,8 @@ export type Incident = {
   title: string;
   severity: string;
   status: 'OPEN' | 'INVESTIGATING' | 'RESOLVED';
+  template?: string | null;
+  recurrence_of?: string | null;
   error_signature: string;
   error_type: string;
   error_message: string;

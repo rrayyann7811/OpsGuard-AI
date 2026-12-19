@@ -28,3 +28,20 @@ incidents, a separate measurement from the grouping score.
 For future changes, compare `grouping.opsguard_current` in
 `benchmarks/feasibility/results/local/ingest_results.json` on the same input
 revision. Variable masking and Drain3 are offline comparisons only.
+
+## Template grouping
+
+Run the quick command twice with `GROUPING_MODE=legacy` and
+`GROUPING_MODE=template`. The Loghub adapter now removes numeric connection
+prefixes from logger names before deriving the error type. This avoids treating
+ZooKeeper worker IDs as exception types. The original baseline above retains
+those prefixes. Both reruns below used identical mapped inputs from the same
+Loghub revision. The offline and server partitions matched in both runs.
+
+| Mode | Accepted | Templates | Incidents | Ratio | Accuracy | Alert reduction |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Legacy | 3,573 | 123 | 723 | 5.88 | 0.3983 | 79.76% |
+| Template | 3,573 | 123 | 118 | 0.96 | 0.9930 | 96.70% |
+
+The template run meets both targets. Some distinct labels still share an
+incident, so the result does not imply perfect separation.

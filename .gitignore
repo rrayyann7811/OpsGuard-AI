@@ -73,3 +73,6 @@ Thumbs.db
 
 # Safe hosted configuration example
 !backend/.env.hosted.example
+
+*.drain
+*.db.templates/

@@ -21,3 +21,13 @@ if settings.database_url.startswith("sqlite"):
     def sqlite_options(connection, _record):
         connection.execute("PRAGMA foreign_keys=ON")
         connection.execute("PRAGMA busy_timeout=5000")
+
+
+def initialize_database(bind):
+    from sqlalchemy import inspect
+    Base.metadata.create_all(bind=bind)
+    with bind.begin() as connection:
+        columns = {col["name"] for col in inspect(connection).get_columns("incidents")}
+        for name, kind in (("template", "TEXT"), ("recurrence_of", "VARCHAR(36)")):
+            if name not in columns:
+                connection.exec_driver_sql(f"ALTER TABLE incidents ADD COLUMN {name} {kind}")
