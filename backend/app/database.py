@@ -21,3 +21,56 @@ if settings.database_url.startswith("sqlite"):
     def sqlite_options(connection, _record):
         connection.execute("PRAGMA foreign_keys=ON")
         connection.execute("PRAGMA busy_timeout=5000")
+
+
+def initialize_database(bind):
+    from sqlalchemy import inspect
+    Base.metadata.create_all(bind=bind)
+    with bind.begin() as connection:
+        columns = {col["name"] for col in inspect(connection).get_columns("incidents")}
+        for name, kind in (("template", "TEXT"), ("recurrence_of", "VARCHAR(36)")):
+            if name not in columns:
+                connection.exec_driver_sql(f"ALTER TABLE incidents ADD COLUMN {name} {kind}")
+    if bind.dialect.name == "sqlite":
+        migrate_optional_fields(bind)
+
+
+def migrate_optional_fields(bind):
+    """SQLite requires rebuilding tables to relax NOT NULL constraints."""
+    from sqlalchemy import inspect
+    from app.models import Incident, IncidentEvent
+    with bind.connect() as conn:
+        tables = []
+        for table in (Incident.__table__, IncidentEvent.__table__):
+            columns = inspect(conn).get_columns(table.name)
+            if any(col["name"] in {"endpoint", "http_status", "request_id", "duration_ms"}
+                   and not col["nullable"] for col in columns):
+                tables.append(table)
+        if not tables:
+            return
+        conn.commit()
+        conn.exec_driver_sql("PRAGMA foreign_keys=OFF")
+        try:
+            conn.exec_driver_sql("BEGIN IMMEDIATE")
+            for table in tables:
+                names = ", ".join(f'"{col.name}"' for col in table.columns)
+                conn.exec_driver_sql(f"CREATE TEMP TABLE old_rows AS SELECT {names} FROM {table.name}")
+                table.drop(conn)
+                table.create(conn)
+                conn.exec_driver_sql(f"INSERT INTO {table.name} ({names}) SELECT {names} FROM old_rows")
+                conn.exec_driver_sql("DROP TABLE temp.old_rows")
+            if conn.exec_driver_sql("PRAGMA foreign_key_check").first():
+                raise RuntimeError("Foreign key violation during incident migration")
+            conn.commit()
+        finally:
+            conn.rollback()
+            conn.exec_driver_sql("PRAGMA foreign_keys=ON")
+
+
+def seed_services(factory, config):
+    from app.models import Service
+    from app.service_catalog import demo_urls
+    with factory.begin() as db:
+        for name, url in demo_urls(config).items():
+            if db.get(Service, name) is None:
+                db.add(Service(name=name, display_name=name, base_url=url, source_root=f"services/{name}"))

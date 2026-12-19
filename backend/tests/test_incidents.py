@@ -102,11 +102,12 @@ def test_window_resolution_and_reopening(api):
         db.commit()
     second = post(client)["incident"]
     assert first["id"] != second["id"]
+    assert second["recurrence_of"] == first["id"]
     url = f"/api/incidents/{second['id']}/status"
     assert client.patch(url, headers=HEADERS, json={"status":"RESOLVED"}).status_code == 409
     for status in ["INVESTIGATING", "RESOLVED"]:
         assert client.patch(url, headers=HEADERS, json={"status":status}).status_code == 200
-    assert post(client)["incident"]["id"] != second["id"]
+    assert post(client)["incident"]["recurrence_of"] == second["id"]
     assert client.patch(url, headers=HEADERS, json={"status":"OPEN"}).json()["incident"]["status"] == "OPEN"
     assert client.patch(url, headers=HEADERS, json={"status":"BAD"}).status_code == 422
     settings.enable_incident_management = False
@@ -211,7 +212,9 @@ def test_source_timestamp_bounds_and_numeric_evidence(api):
     assert second["first_seen"] < first["first_seen"] and second["last_seen"] == first["last_seen"]
     a = post(client, {**event(), "error_message":"Account 123 rejected"})["incident"]
     b = post(client, {**event(), "error_message":"Account 456 rejected"})["incident"]
-    assert a["id"] != b["id"]
+    assert a["id"] == b["id"]
+    history = client.get(f"/api/incidents/{a['id']}/events").json()["items"]
+    assert {e["error_message"] for e in history} == {"Account 123 rejected", "Account 456 rejected"}
 
 
 @pytest.mark.parametrize("mode", ["timeout", "malformed", "wrong-service"])
@@ -243,3 +246,165 @@ def test_management_remote_client_and_cors(api):
     assert response.status_code == 400
     assert 'access-control-allow-origin' not in response.headers
     assert client.patch(f"/api/incidents/{row['id']}/status", headers=HEADERS, json={"status":"INVESTIGATING"}).status_code == 200
+
+
+@pytest.mark.parametrize("left,right", [
+    ("Failed to renew lease for [DFSClient_NONMAPREDUCE_123] for 30 seconds",
+     "Failed to renew lease for [DFSClient_NONMAPREDUCE_999] for 15 seconds"),
+    ("HDFS blk_-12 from 10.2.3.4:8080", "HDFS blk_99 from 192.168.1.1:80"),
+    ("read /var/foo/a.txt at [2001:db8::1]:80", "read /opt/bar/b.txt at ::1"),
+    ("trace 0xabc fedcba987654", "trace 0xdef 0123456789ab"),
+])
+def test_variable_templates(api, left, right):
+    client, _, _ = api
+    first = post(client, {**event(), "error_message": left, "endpoint": "/foo/123"})["incident"]
+    second = post(client, {**event(), "error_message": right, "endpoint": f"/foo/{uuid4()}"})["incident"]
+    assert first["template"] and first["id"] == second["id"]
+    assert post(client, {**event(), "error_message": "Out of memory"})["incident"]["id"] != first["id"]
+
+
+def test_legacy_signatures(api):
+    client, _, settings = api
+    settings.grouping_mode = "legacy"
+    payload = {**event(), "error_message": "request 123"}
+    first = post(client, payload)["incident"]
+    assert first["template"] is None and first["error_signature"] == signature(payload)
+    assert post(client, {**event(), "error_message": "request 456"})["incident"]["id"] != first["id"]
+
+
+def test_restart_preserves_clusters(tmp_path):
+    from app.grouping import Grouping
+    group = Grouping(tmp_path)
+    group.group(event())
+    payload = {**event(), "error_message": "read failed at 123"}
+    expected = group.group(payload)
+    assert Grouping(tmp_path).group(payload) == expected
+
+
+def test_upgrade_old_incidents_twice(tmp_path):
+    from app.database import initialize_database
+    engine = create_engine(f"sqlite:///{tmp_path}/old.db")
+    with engine.begin() as db:
+        db.exec_driver_sql("CREATE TABLE incidents (id TEXT PRIMARY KEY)")
+        db.exec_driver_sql("INSERT INTO incidents VALUES ('old')")
+    initialize_database(engine)
+    initialize_database(engine)
+    with engine.connect() as db:
+        assert db.exec_driver_sql("SELECT id,template,recurrence_of FROM incidents").one() == ("old", None, None)
+
+
+def log_event(**changes):
+    return {"schema_version": "2", "event_id": str(uuid4()), "service_name": "hdfs.worker_2",
+            "timestamp": now().isoformat() + "Z", "error_type": "DataNode",
+            "error_message": "Block lost", "source": "syslog", "level": "WARN", **changes}
+
+
+def test_registry_and_non_http_evidence(api):
+    from app.models import Service
+    client, factory, settings = api
+    settings.auto_register_services = False
+    payload = log_event(count=12, attributes={"token": "private", "port": 9, "busy": True, "ratio": 0.5})
+    assert client.post("/api/incidents/events", headers=HEADERS, json=payload).status_code == 422
+    settings.auto_register_services = True
+    first = post(client, payload)["incident"]
+    settings.auto_register_services = False
+    assert first["occurrence_count"] == 12 and first["severity"] == "medium"
+    assert first["endpoint"] is None and first["http_status"] is None
+    assert post(client, payload)["duplicate"]
+    second = post(client, log_event(level="FATAL", count=3))["incident"]
+    assert second["id"] == first["id"] and second["occurrence_count"] == 15
+    assert post(client, log_event())["incident"]["severity"] == "critical"
+    name = payload["service_name"]
+    assert client.get("/api/incidents", params={"service": name}).json()["total"] == 1
+    history = client.get(f"/api/incidents/{first['id']}/events").json()["items"]
+    assert len(history) == 3 and all(e["duration_ms"] is None and e["request_id"] is None for e in history)
+    attrs = next(e["attributes"] for e in history if e["event_id"] == payload["event_id"])
+    assert attrs == {**payload["attributes"], "token": "[REDACTED]"}
+    registry = {s["service_name"]: s for s in client.get("/api/services").json()["items"]}
+    assert registry[name]["monitored"] is False
+    with factory.begin() as db:
+        row = db.get(Service, name)
+        assert row.base_url is None and row.source_root is None
+        monitor = ServiceMonitor(settings, factory=factory)
+        assert name not in monitor.urls
+        row.base_url = "http://127.0.0.1:3333"
+    monitor.refresh()
+    assert monitor.urls[name] == "http://127.0.0.1:3333"
+
+
+@pytest.mark.parametrize("level,expected", [
+    ("fatal", "critical"), ("CRITICAL", "critical"), ("EMERG", "critical"),
+    ("ALERT", "critical"), ("ERROR", "high"), ("SEVERE", "high"),
+    ("WARN", "medium"), ("WARNING", "medium"),
+])
+def test_level_mapping(api, level, expected):
+    client, _, _ = api
+    assert post(client, log_event(level=level))["incident"]["severity"] == expected
+    assert post(client, log_event(http_status=504))["incident"]["severity"] == "critical"
+
+
+@pytest.mark.parametrize("changes", [
+    {"service_name": "Bad"}, {"service_name": "../a"}, {"service_name": "a"*64},
+    {"count": True}, {"count": 0}, {"count": 1000001}, {"attributes": {"a": []}},
+    {"attributes": {"a": "v"*513}}, {"attributes": {"a"*65: 1}},
+    {"attributes": {str(i): i for i in range(33)}}, {"source": "invalid"},
+    {"level": "DEBUG"}, {"schema_version": 2}, {"severity": "error"},
+])
+def test_v2_invalid(api, changes):
+    response = api[0].post("/api/incidents/events", headers=HEADERS, json=log_event(**changes))
+    assert response.status_code == 422
+
+
+def test_v2_explicit_severity_and_limits(api):
+    payload = log_event(severity="critical", count=1_000_000, attributes={"x"*64: "y"*512})
+    del payload["level"]
+    result = post(api[0], payload)["incident"]
+    assert result["severity"] == "critical" and result["occurrence_count"] == 1_000_000
+
+
+def test_v1_sqlite_migration_preserves_events(tmp_path):
+    from sqlalchemy.schema import CreateTable
+    from sqlalchemy import inspect
+    from app.database import initialize_database
+    engine = create_engine(f"sqlite:///{tmp_path}/previous.db")
+    with engine.begin() as conn:
+        for model in (Incident, IncidentEvent):
+            ddl = str(CreateTable(model.__table__).compile(engine))
+            ddl = ddl.replace("http_status INTEGER,", "http_status INTEGER NOT NULL,")
+            conn.exec_driver_sql(ddl)
+    factory = sessionmaker(bind=engine)
+    with factory.begin() as db:
+        row = Incident(service_name="a", title="a", severity="high", error_signature="abc",
+                       error_type="a", error_message="a", endpoint="/", http_status=500,
+                       first_seen=now(), last_seen=now())
+        db.add(row)
+        db.flush()
+        db.add(IncidentEvent(event_id="old", incident_id=row.id, timestamp=now(), request_id="r",
+                             error_type="a", message="a", http_status=500, duration_ms=1, evidence={"kept": True}))
+    initialize_database(engine)
+    initialize_database(engine)
+    with factory() as db:
+        assert db.scalar(select(IncidentEvent).join(Incident)).evidence == {"kept": True}
+        for table in ("incidents", "incident_events"):
+            assert next(c for c in inspect(engine).get_columns(table) if c["name"] == "http_status")["nullable"]
+
+
+def test_registered_source_scope(tmp_path):
+    from app.agent_evidence import RepositoryReader
+    from app.evidence_export import source_path
+    from app.service_catalog import source_roots
+    folder = tmp_path / "services" / "custom"
+    folder.mkdir(parents=True)
+    (folder / "test.js").write_text("hello")
+    reader = RepositoryReader(tmp_path)
+    token = source_roots.set({"worker": "services/custom", "empty": None, "bad": "services/../outside"})
+    try:
+        assert reader.read("services/custom/test.js", "worker")[0] == "hello"
+        source_path("services/custom/test.js", "worker")
+        for service in ("empty", "bad", "unknown"):
+            with pytest.raises(ValueError):
+                reader.read("services/custom/test.js", service)
+            with pytest.raises(ValueError):
+                source_path("services/custom/test.js", service)
+    finally:
+        source_roots.reset(token)

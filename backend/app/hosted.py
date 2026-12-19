@@ -5,6 +5,7 @@ The full local application remains app.main:app.
 """
 from ipaddress import ip_address
 from typing import Literal
+from app.service_catalog import DEMO_NAMES, ServiceName
 from urllib.parse import urlsplit
 from uuid import UUID
 
@@ -66,7 +67,7 @@ def create_app(settings: HostedSettings | None = None):
     def incidents(page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=100),
                   severity: Literal["critical", "high", "medium", "low"] | None = None,
                   status: Literal["OPEN", "INVESTIGATING", "RESOLVED"] | None = None,
-                  service: Literal["user-service", "order-service", "payment-service"] | None = None,
+                  service: ServiceName | None = None,
                   search: str = Query("", max_length=200)):
         return {"items": [], "total": 0, "page": page, "page_size": page_size}
 
@@ -81,7 +82,7 @@ def create_app(settings: HostedSettings | None = None):
                            "last_success": None, "last_attempt": None, "latency_ms": None,
                            "consecutive_failures": 0, "failure_reason": "Microservices are not deployed; monitoring is disabled.",
                            "incident_summary": {"total": 0, "active": 0, "resolved": 0}}
-                          for name in ("user-service", "order-service", "payment-service")]}
+                          for name in DEMO_NAMES]}
 
     @app.get("/api/investigations/configuration")
     def configuration():

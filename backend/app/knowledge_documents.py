@@ -7,14 +7,15 @@ from datetime import date
 from uuid import NAMESPACE_URL, uuid5
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from app.incidents import redact, Service, Severity
+from app.incidents import redact, Severity
+from app.service_catalog import V1Service
 
 
 class HistoricalIncident(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     id: str = Field(pattern=r"^SYN-(USR|ORD|PAY)-[0-9]{3}$")
     title: str = Field(min_length=3, max_length=200)
-    service_name: Service
+    service_name: V1Service
     symptoms: str = Field(min_length=10, max_length=4000)
     error_type: str = Field(min_length=1, max_length=128)
     error_message: str = Field(min_length=3, max_length=2000)

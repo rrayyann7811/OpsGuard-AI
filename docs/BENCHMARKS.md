@@ -1,0 +1,83 @@
+# Incident grouping baseline
+
+Run `benchmarks/feasibility/run.sh --skip-load` from the repository root after
+[setup](../benchmarks/feasibility/README.md). The cached run took **9.42 seconds**
+with backend revision `d91cc5c` and Loghub revision `dd61d0952749ee7963bde24220d1be5ede023033`.
+
+The harness mapped warning and error events from seven systems to v1 events,
+replayed them against a fresh FastAPI server and read the resulting incident
+assignments from SQLite. Each ground-truth label combines the system and its
+Loghub template ID. Grouping accuracy is the fraction of events whose entire
+incident matches exactly one complete ground-truth group.
+
+| Metric | [Supplied report](../benchmarks/feasibility/results/ingest_results.json) | Local rerun |
+| --- | ---: | ---: |
+| Accepted events | 3,573 / 3,573 | 3,573 / 3,573 |
+| True templates | 123 | 123 |
+| Incidents | 739 | 739 |
+| Incidents per template | 6.01 | 6.01 |
+| Grouping accuracy | 0.1592 | 0.1592 |
+| Alert reduction | 79.32% | 79.32% |
+| Adjusted Rand index | 0.7163 | 0.7163 |
+
+The offline signature reproduced the server assignments. One Hadoop template
+(`Hadoop:E44`) split into 326 incidents. The replay uses current arrival times.
+Simulating a 300-second window with original log timestamps yielded 1,056
+incidents, a separate measurement from the grouping score.
+
+For future changes, compare `grouping.opsguard_current` in
+`benchmarks/feasibility/results/local/ingest_results.json` on the same input
+revision. Variable masking and Drain3 are offline comparisons only.
+
+## Template grouping
+
+Run the quick command twice with `GROUPING_MODE=legacy` and
+`GROUPING_MODE=template`. The Loghub adapter now removes numeric connection
+prefixes from logger names before deriving the error type. This avoids treating
+ZooKeeper worker IDs as exception types. The original baseline above retains
+those prefixes. Both reruns below used identical mapped inputs from the same
+Loghub revision. The offline and server partitions matched in both runs.
+
+| Mode | Accepted | Templates | Incidents | Ratio | Accuracy | Alert reduction |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Legacy | 3,573 | 123 | 723 | 5.88 | 0.3983 | 79.76% |
+| Template | 3,573 | 123 | 118 | 0.96 | 0.9930 | 96.70% |
+
+The template run meets both targets. Some distinct labels still share an
+incident, so the result does not imply perfect separation.
+
+## Event schema v2
+
+The v2 replay uses lowercase Loghub system names and omits HTTP status, route,
+request ID and duration. The service registry starts with only the demo rows.
+The seven-system replay auto-registers the real systems. For Android the source
+omits the year, so the adapter retains the supplied date and time in attributes
+and uses replay time for the required event timestamp.
+
+| Realistic replay | V1 with template grouping | V2 with template grouping |
+| --- | ---: | ---: |
+| Accepted | 3,573 / 3,573 | 3,573 / 3,573 |
+| Real system names used as services | 0 | 7 |
+| Events carrying synthetic HTTP fields | 3,573 | 0 |
+| Incidents / true templates | 118 / 123 | 118 / 123 |
+| Grouping accuracy | 0.9930 | 0.9930 |
+| Offline grouping matched server | Yes | Yes |
+| IP / username-like / hostname matches after redaction | 765 / 666 / 2 | 765 / 666 / 2 |
+
+The message audit counts regex matches. Template masking leaves the original
+redacted evidence available. The separate TF-IDF postmortem benchmark retained
+macro precision@3 of 0.011 at the 0.25 threshold and 0.326 without a threshold.
+
+The full v2 load run at concurrency 1 accepted **32,000 / 32,000** lines across
+16 systems in 92.953 seconds (344.3 events/s, p95 5.77 ms). The supplied v1
+report accepted 32,000 / 32,000 at the same concurrency on a different machine.
+This stress workload includes informational records promoted to warning for
+load generation. Only the realistic subset is scored for grouping accuracy.
+
+To reproduce after the quick run, start in `benchmarks/feasibility`.
+
+```sh
+backend="$(cd ../../backend && pwd)"
+"$backend/.venv/bin/python" ingest_eval.py --backend "$backend" --loghub data/loghub \
+  --load-concurrency 1 --out results/local/v2-load.json
+```

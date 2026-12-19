@@ -10,7 +10,7 @@ import {
   type KnowledgeStatus,
   type SearchResponse,
 } from '@/lib/knowledge';
-import { usePolling } from './monitoring-provider';
+import { usePolling, useServiceRegistry } from './monitoring-provider';
 import { Badge, EmptyState, ErrorMessage, LoadingState, Panel, StatCard } from './ui';
 
 function HistoricalDetail({ id }: { id: string }) {
@@ -203,6 +203,7 @@ export function KnowledgePage() {
   );
 }
 function AvailableKnowledgePage() {
+  const registry = useServiceRegistry();
   const status = usePolling<KnowledgeStatus>('/api/knowledge/status');
   const [query, setQuery] = useState('');
   const [service, setService] = useState('');
@@ -325,8 +326,10 @@ function AvailableKnowledgePage() {
               }}
             >
               <option value="">All services</option>
-              {['user-service', 'order-service', 'payment-service'].map((value) => (
-                <option key={value}>{value}</option>
+              {registry.map(({ service_name, display_name }) => (
+                <option key={service_name} value={service_name}>
+                  {display_name ?? service_name}
+                </option>
               ))}
             </select>
             <select

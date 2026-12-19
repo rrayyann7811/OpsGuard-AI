@@ -1,4 +1,75 @@
-# Incident event contract v1 — Phase 3 consumer
+# Incident event contract
+
+POST to `/api/incidents/events` with a bearer token. An absent `schema_version`
+selects v1. Send the string `"2"` for [v2](../services/incident-event.v2.schema.json).
+Both versions use the same authentication, 32 KiB body limit, deduplication
+and event ID retry rules.
+
+## V2 events
+
+```json
+{
+  "schema_version": "2",
+  "service_name": "hdfs",
+  "event_id": "f4ddabe6-7879-4c65-b6ba-e922ef41dbfd",
+  "timestamp": "2026-12-19T10:30:00Z",
+  "error_type": "DataNode",
+  "error_message": "Block recovery failed",
+  "level": "FATAL",
+  "source": "syslog",
+  "attributes": { "attempts": 3, "retryable": false },
+  "count": 12
+}
+```
+
+Keep the v1 event ID, timestamp, error type and message constraints. The
+service name must match `^[a-z0-9][a-z0-9._-]{0,62}$`. Omit or send null for
+unknown `stack_trace`, `http_status`, `endpoint`, `request_id` and `duration_ms`.
+Missing HTTP data appears as null in event history and incident details.
+
+Supply `severity` or a recognized raw `level`. The server maps levels
+case-insensitively and rejects conflicting values with 422. Other raw levels
+can accompany explicit severity.
+
+| Raw level | Severity | Initial incident priority |
+| --- | --- | --- |
+| FATAL, CRITICAL, EMERG, ALERT | critical | critical |
+| ERROR, SEVERE | error | high |
+| WARN, WARNING | warning | medium |
+
+- `source` accepts app, syslog, k8s, otel or other (default).
+- `attributes` accepts up to 32 keys of at most 64 characters each. Values
+  are strings, finite numbers or booleans up to 512 characters. Sensitive
+  credential keys have their values redacted. Do not send secrets.
+- `count` is an integer from 1 through 1,000,000 and defaults to 1. A delivery
+  adds its count once to incident occurrences. History contains one row per
+  unique event ID. Any critical event or HTTP 503/504 promotes the incident
+  to critical for the rest of its lifetime.
+
+## Service registry and upgrades
+
+On startup the local backend seeds missing demo rows from the configured
+service URLs. The SQLite upgrade preserves existing incidents and events
+while making HTTP fields nullable. Back up the database and template state
+before upgrading.
+
+With `AUTO_REGISTER_SERVICES=true` (default), the first accepted v2 event
+creates a service with its name as display name and no URL or source root.
+Set it to false to reject unknown services with 422. Operators can provision
+the `services` table directly. Its columns are `name`, `display_name`,
+`base_url`, `source_root` and `created_at` (UTC). Event payloads cannot
+configure monitoring or source access.
+
+The monitor refreshes the registry each tick and polls only configured URLs.
+`GET /api/services` includes display names, monitoring configuration status
+(`monitored`), health and incident totals. It omits source paths and URLs.
+Approved source roots must be repository-relative subdirectories under
+`services/`. A configured root also permits existing shared and fixture
+directories under the same safety checks. A null root permits no source files.
+The stateless hosted API uses the seed names, while the offline public demo
+derives services from its synthetic records.
+
+## V1 events
 
 The Phase 2 envelope and [`services/incident-event.schema.json`](../services/incident-event.schema.json) are unchanged. Producers are validated against that actual JSON Schema with Ajv/formats tests; FastAPI validates the same fields with Pydantic. No field is silently dropped.
 
@@ -32,8 +103,25 @@ For direct macOS processes use `http://127.0.0.1:8000/api/incidents/events`. For
 
 ## Deduplication
 
-FastAPI generates SHA-256 over service, lowercased error type, normalized message, endpoint, HTTP status and first relevant stack frame. Messages collapse whitespace and replace UUIDs; ordinary numeric evidence remains significant. Stack checkout prefixes and line/column numbers are excluded, and node internal/dependency frames are ignored. This groups related call-site errors while preserving different services, operations and substantive evidence. Stack changes can intentionally split groups.
+In legacy mode FastAPI generates SHA-256 over service, lowercased error type, normalized message, endpoint, HTTP status and first relevant stack frame. Messages collapse whitespace and replace UUIDs; ordinary numeric evidence remains significant. Stack checkout prefixes and line/column numbers are excluded, and node internal/dependency frames are ignored. This groups related call-site errors while preserving different services, operations and substantive evidence. Stack changes can intentionally split groups.
 
 A configurable DEDUP_WINDOW_SECONDS (default 300, bounded 1–86400) uses the latest received event time. Only OPEN/INVESTIGATING incidents qualify. Source timestamps determine first_seen/last_seen through min/max and can arrive out of order. `last_received_at` tracks receipt separately from `updated_at` status changes. The initial incident preserves its first error evidence; each occurrence retains its own evidence in event history.
 
 A unique event_id prevents reinsertions and count inflation, even if the incident is later resolved. The first accepted payload wins for a reused event ID. SQLite BEGIN IMMEDIATE serializes ingestion transactions; incident and event updates commit together. Matching events outside the window or after resolution create a new OPEN incident. Explicit reopening uses the restricted management API and never happens implicitly.
+
+## Template grouping and recurrence
+
+`GROUPING_MODE=template` (default) groups redacted, variable-masked messages
+with a Drain3 miner per service. The signature includes the service, casefolded
+error type, cluster ID, normalized endpoint and top application frame.
+`GROUPING_MODE=legacy` retains the prior signature including HTTP status.
+Grouping mode changes do not rewrite historical signatures.
+
+Incident responses include nullable `template` and `recurrence_of`. The latter
+identifies the previous incident with this signature when a new incident is
+created after resolution or expiry. Existing rows get nulls on startup.
+
+Use a single backend worker. Keep the private, trusted `TEMPLATE_STATE_PATH`
+directory (default `<sqlite database>.templates`) with its database across
+restarts and restore both together. Each service has one snapshot. Losing the
+snapshots can cause cluster IDs to be reused. Never load untrusted snapshots.

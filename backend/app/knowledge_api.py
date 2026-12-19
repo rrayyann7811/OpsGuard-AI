@@ -5,7 +5,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy.orm import Session
 from app.database import get_db
-from app.incidents import Service, Severity, find, redact
+from app.incidents import Severity, find, redact
+from app.models import Service as RegisteredService
+from app.service_catalog import ServiceName as Service
 from app.knowledge_documents import normalize
 
 router = APIRouter(prefix="/api/knowledge", tags=["Historical knowledge"])
@@ -73,7 +75,9 @@ def document(document_id: str, store=Depends(get_store)):
 
 
 @router.post("/search")
-def search(body: SearchInput, store=Depends(get_store)):
+def search(body: SearchInput, store=Depends(get_store), db: Session=Depends(get_db)):
+    if body.service and not db.get(RegisteredService, body.service):
+        raise HTTPException(422, "Service is not registered")
     return run_search(store, body.query, SearchOptions(**body.model_dump(exclude={"query"})))
 
 
@@ -81,6 +85,6 @@ def search(body: SearchInput, store=Depends(get_store)):
 def similar(incident_id: UUID, body: SearchOptions, db: Session=Depends(get_db), store=Depends(get_store)):
     incident = find(db, incident_id)
     evidence = redact("\n".join([incident.service_name, incident.title, incident.error_type,
-        incident.error_message, incident.endpoint, str(incident.http_status), (incident.stack_trace or "")[:2000]]))
+        incident.error_message, incident.endpoint or "", str(incident.http_status or ""), (incident.stack_trace or "")[:2000]]))
     result = run_search(store, evidence[:6000], body)
     return {**result, "incident_id":str(incident_id)}

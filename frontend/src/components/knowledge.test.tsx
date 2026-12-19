@@ -2,6 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { MonitoringProvider } from './monitoring-provider';
 import { KnowledgePage, SimilarHistoricalIncidents } from './knowledge-page';
 
 const historical = {
@@ -50,6 +51,7 @@ function api() {
           embedding_loaded: false,
           collection: 'opsguard_history_v1',
         };
+      else if (url.endsWith('/services')) data = { items: [historical] };
       else if (options?.method === 'POST')
         data = { items: [match], total: 1, duration_ms: 8.2, ranking: 'semantic' };
       else if (url.includes('/incidents?'))
@@ -85,7 +87,13 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 it('renders actual API status and full synthetic historical details', async () => {
-  await act(async () => root.render(<KnowledgePage />));
+  await act(async () =>
+    root.render(
+      <MonitoringProvider>
+        <KnowledgePage />
+      </MonitoringProvider>,
+    ),
+  );
   await flush();
   expect(host.textContent).toContain('24');
   expect(host.textContent).toContain('embedded-local');
@@ -100,7 +108,13 @@ it('renders actual API status and full synthetic historical details', async () =
   expect(host.textContent).toContain('Expect total 10200');
 });
 it('submits service-filtered search and displays actual returned cosine scores', async () => {
-  await act(async () => root.render(<KnowledgePage />));
+  await act(async () =>
+    root.render(
+      <MonitoringProvider>
+        <KnowledgePage />
+      </MonitoringProvider>,
+    ),
+  );
   await flush();
   const query = host.querySelector('textarea')!;
   await act(async () => {
@@ -173,7 +187,13 @@ it('shows loading and cancels the pending request on unmount', async () => {
 });
 
 it('sends the owner database query with both filters without treating scores as confidence', async () => {
-  await act(async () => root.render(<KnowledgePage />));
+  await act(async () =>
+    root.render(
+      <MonitoringProvider>
+        <KnowledgePage />
+      </MonitoringProvider>,
+    ),
+  );
   await flush();
   const query = host.querySelector('textarea')!;
   await act(async () => {

@@ -12,7 +12,7 @@ import {
 } from '@/lib/monitoring';
 import { InvestigateAction } from './investigations-page';
 import { SimilarHistoricalIncidents } from './knowledge-page';
-import { usePolling } from './monitoring-provider';
+import { usePolling, useServiceRegistry } from './monitoring-provider';
 import { Badge, EmptyState, ErrorMessage, LoadingState } from './ui';
 
 export function IncidentDetails({ id }: { id: string }) {
@@ -43,10 +43,22 @@ export function IncidentDetails({ id }: { id: string }) {
             Occurrences: {item.occurrence_count}
           </p>
           <p>
-            HTTP {item.http_status} · {item.endpoint}
-            <br />
+            {item.http_status != null && <>HTTP {item.http_status} </>}
+            {item.endpoint && <code>{item.endpoint}</code>}
+            {(item.http_status != null || item.endpoint) && <br />}
             Error type: {item.error_type}
           </p>
+          {item.template && (
+            <>
+              <h3>Message template</h3>
+              <pre>{item.template}</pre>
+            </>
+          )}
+          {item.recurrence_of && (
+            <a href={`/incidents?incident=${encodeURIComponent(item.recurrence_of)}`}>
+              Previous incident {item.recurrence_of}
+            </a>
+          )}
           <h3>Error evidence</h3>
           <pre>
             {item.error_message}
@@ -61,15 +73,30 @@ export function IncidentDetails({ id }: { id: string }) {
             <div className="info-note" key={event.event_id}>
               <div>
                 <p>
-                  {timestamp(event.timestamp)} · HTTP {event.http_status} · {event.duration_ms} ms
+                  {timestamp(event.timestamp)}
+                  {event.http_status != null && <> · HTTP {event.http_status}</>}
+                  {event.duration_ms != null && <> · {event.duration_ms} ms</>}
+                  {event.schema_version === '2' && (
+                    <>
+                      {' '}
+                      · {event.source} · {event.level ?? event.severity} · Count {event.count}
+                    </>
+                  )}
                 </p>
                 <p className="mono">
-                  Request {event.request_id}
-                  <br />
+                  {event.request_id && (
+                    <>
+                      Request {event.request_id}
+                      <br />
+                    </>
+                  )}
                   Event {event.event_id}
                 </p>
                 <pre>
                   {event.error_message}
+                  {event.attributes &&
+                    Object.keys(event.attributes).length > 0 &&
+                    '\n' + JSON.stringify(event.attributes, null, 2)}
                   {event.stack_trace ? `\n${event.stack_trace}` : ''}
                 </pre>
               </div>
@@ -112,19 +139,18 @@ export function IncidentTable({ compact = false }: { compact?: boolean }) {
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState<string | null>(null);
   const dialog = useRef<HTMLDialogElement>(null);
+  const registry = useServiceRegistry();
   const result = usePolling<Page<Incident>>(
     incidentPath({ query: search, severity, status, service, page }),
   );
   useEffect(() => {
     if (compact) return;
+    const previous = new URLSearchParams(window.location.search).get('incident');
     const selectedService = new URLSearchParams(window.location.search).get('service');
     let active = true;
     queueMicrotask(() => {
-      if (
-        active &&
-        selectedService &&
-        ['user-service', 'order-service', 'payment-service'].includes(selectedService)
-      )
+      if (active && previous) inspect(previous);
+      if (active && selectedService && /^[a-z0-9][a-z0-9._-]{0,62}$/.test(selectedService))
         setService(selectedService);
     });
     return () => {
@@ -192,8 +218,10 @@ export function IncidentTable({ compact = false }: { compact?: boolean }) {
             }}
           >
             <option value="">All services</option>
-            {['user-service', 'order-service', 'payment-service'].map((value) => (
-              <option key={value}>{value}</option>
+            {registry.map(({ service_name, display_name }) => (
+              <option key={service_name} value={service_name}>
+                {display_name ?? service_name}
+              </option>
             ))}
           </select>
           <button

@@ -3,7 +3,8 @@ import asyncio
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from app.database import Base
+from app.database import initialize_database, seed_services
+from app.grouping import Grouping
 from app.incidents import router
 from app.monitor import ServiceMonitor
 from app.security import BodyLimit
@@ -26,10 +27,17 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(app):
-    Base.metadata.create_all(bind=engine)
+    initialize_database(engine)
+    factory = sessionmaker(bind=engine)
+    seed_services(factory, settings)
+    database = engine.url.database
+    directory = settings.template_state_path
+    if not directory and engine.dialect.name == "sqlite" and database and database != ":memory:":
+        directory = database + ".templates"
+    app.state.grouping = Grouping(directory)
     app.state.knowledge = KnowledgeStore(settings)
-    app.state.monitor = ServiceMonitor(settings)
-    app.state.investigations = InvestigationManager(settings, sessionmaker(bind=engine), app.state.knowledge)
+    app.state.monitor = ServiceMonitor(settings, factory=factory)
+    app.state.investigations = InvestigationManager(settings, factory, app.state.knowledge)
     app.state.investigations.start()
     task = asyncio.create_task(app.state.monitor.run()) if settings.monitor_enabled else None
     try:

@@ -12,7 +12,10 @@ export function ServiceCards({ compact = false }: { compact?: boolean }) {
   const { services } = useMonitoring();
   const rows = services.data?.items.filter(
     (item) =>
-      item.service_name.includes(query.toLowerCase().trim()) && (!status || status === item.status),
+      `${item.service_name} ${item.display_name ?? ''}`
+        .toLowerCase()
+        .includes(query.toLowerCase().trim()) &&
+      (!status || status === item.status),
   );
   return (
     <>
@@ -49,10 +52,10 @@ export function ServiceCards({ compact = false }: { compact?: boolean }) {
                 <Box size={18} />
               </span>
               <div>
-                <h3>{item.service_name}</h3>
+                <h3>{item.display_name ?? item.service_name}</h3>
                 <p>
                   {item.available === null
-                    ? isHostedApi
+                    ? isHostedApi || item.monitored === false
                       ? 'Monitoring not configured'
                       : 'Awaiting first check'
                     : item.available

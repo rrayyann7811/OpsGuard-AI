@@ -7,12 +7,14 @@ export type Incident = {
   title: string;
   severity: string;
   status: 'OPEN' | 'INVESTIGATING' | 'RESOLVED';
+  template?: string | null;
+  recurrence_of?: string | null;
   error_signature: string;
   error_type: string;
   error_message: string;
   stack_trace: string | null;
-  endpoint: string;
-  http_status: number;
+  endpoint: string | null;
+  http_status: number | null;
   first_seen: string;
   last_seen: string;
   occurrence_count: number;
@@ -22,16 +24,24 @@ export type Incident = {
 export type IncidentEvent = {
   event_id: string;
   timestamp: string;
-  request_id: string;
+  request_id: string | null;
+  schema_version?: '2';
+  source?: string;
+  severity?: string;
+  level?: string | null;
+  attributes?: Record<string, string | number | boolean>;
+  count?: number;
   error_type: string;
   error_message: string;
   stack_trace: string | null;
-  http_status: number;
-  duration_ms: number;
-  endpoint: string;
+  http_status: number | null;
+  duration_ms: number | null;
+  endpoint: string | null;
 };
 export type Page<T> = { items: T[]; total: number; page: number; page_size: number };
 export type ServiceHealth = {
+  display_name?: string;
+  monitored?: boolean;
   service_name: string;
   status: 'Healthy' | 'Degraded' | 'Unavailable' | 'Unknown';
   available: boolean | null;

@@ -6,6 +6,7 @@ from pathlib import PurePosixPath
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 from app.agent_evidence import sanitize
+from app.service_catalog import source_roots, approved_roots
 
 
 def encoded(value):
@@ -43,7 +44,10 @@ class Evidence(BaseModel):
 
 def source_path(value, service):
     path = PurePosixPath(value)
-    roots = ('services/shared/', 'services/fixtures/', f'services/{service}/')
+    try:
+        roots = tuple(root.as_posix() + "/" for root in approved_roots(service))
+    except ValueError as exc:
+        raise ExportError("Unauthorized service root") from exc
     if (str(path) != value or path.is_absolute() or '..' in path.parts or '\\' in value
             or any(p.startswith('.') or p in ('node_modules', '__pycache__') for p in path.parts)
             or path.suffix not in ('.js', '.mjs', '.cjs', '.ts') or not value.startswith(roots)):
@@ -79,7 +83,7 @@ class EvidenceExportBuilder:
         if digest not in self.approved:
             raise ExportError('Exact synthetic evidence approval required')
         service = bundle['service_name']
-        if service not in ('user-service', 'order-service', 'payment-service'):
+        if service not in source_roots.get():
             raise ExportError('Unauthorized service')
         if not isinstance(bundle['evidence'], list) or not 1 <= len(bundle['evidence']) <= 70:
             raise ExportError('Evidence count out of bounds')

@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "OpsGuard incident event v2",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "event_id", "service_name", "timestamp", "error_type", "error_message"],
+  "properties": {
+    "schema_version": { "const": "2" },
+    "event_id": { "$ref": "#/$defs/uuid4" },
+    "service_name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$" },
+    "timestamp": { "type": "string", "format": "date-time" },
+    "severity": { "enum": ["warning", "error", "critical"] },
+    "level": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "error_type": { "type": "string", "pattern": "\\S", "maxLength": 128 },
+    "error_message": { "type": "string", "pattern": "\\S", "maxLength": 4096 },
+    "stack_trace": { "type": ["string", "null"], "maxLength": 16384 },
+    "http_status": { "type": ["integer", "null"], "minimum": 400, "maximum": 599 },
+    "endpoint": { "type": ["string", "null"], "pattern": "^/", "maxLength": 512 },
+    "duration_ms": { "type": ["number", "null"], "minimum": 0, "maximum": 86400000 },
+    "request_id": { "anyOf": [{ "$ref": "#/$defs/uuid4" }, { "type": "null" }] },
+    "source": { "enum": ["app", "syslog", "k8s", "otel", "other"], "default": "other" },
+    "count": { "type": "integer", "minimum": 1, "maximum": 1000000, "default": 1 },
+    "attributes": {
+      "type": "object",
+      "maxProperties": 32,
+      "propertyNames": { "type": "string", "maxLength": 64 },
+      "additionalProperties": {
+        "anyOf": [{ "type": "string", "maxLength": 512 }, { "type": "number" }, { "type": "boolean" }]
+      }
+    }
+  },
+  "anyOf": [
+    { "properties": { "severity": {} }, "required": ["severity"] },
+    { "properties": { "level": { "type": "string", "pattern": "^(?:[Ff][Aa][Tt][Aa][Ll]|[Cc][Rr][Ii][Tt][Ii][Cc][Aa][Ll]|[Ee][Mm][Ee][Rr][Gg]|[Aa][Ll][Ee][Rr][Tt]|[Ee][Rr][Rr][Oo][Rr]|[Ss][Ee][Vv][Ee][Rr][Ee]|[Ww][Aa][Rr][Nn]([Ii][Nn][Gg])?)$" } }, "required": ["level"] }
+  ],
+  "$defs": {
+    "uuid4": { "type": "string", "format": "uuid", "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$" }
+  }
+}

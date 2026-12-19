@@ -102,7 +102,9 @@ export function publicDemoData(path: string): unknown {
   if (name === '/api/incidents/summary') return summary;
   if (name === '/api/services')
     return {
-      items: ['user-service', 'order-service', 'payment-service'].map((service_name) => ({
+      items: Array.from(
+        new Set([incident.service_name, ...historical.map((item) => item.service_name)]),
+      ).map((service_name) => ({
         service_name,
         status: 'Unknown',
         available: null,
@@ -112,8 +114,8 @@ export function publicDemoData(path: string): unknown {
         failure_reason: 'Public demonstration: live health checks are disabled.',
         consecutive_failures: 0,
         incident_summary: {
-          total: service_name === 'payment-service' ? 1 : 0,
-          active: service_name === 'payment-service' ? 1 : 0,
+          total: service_name === incident.service_name ? 1 : 0,
+          active: service_name === incident.service_name ? 1 : 0,
           resolved: 0,
         },
       })),

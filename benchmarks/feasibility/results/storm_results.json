@@ -1,0 +1,103 @@
+{
+  "real_peak_rates": {
+    "Android": {
+      "peak_events_in_one_second": 11
+    },
+    "Apache": {
+      "peak_events_in_one_second": 9
+    },
+    "BGL": {
+      "peak_events_in_one_second": 2
+    },
+    "HDFS": {
+      "peak_events_in_one_second": 1
+    },
+    "Hadoop": {
+      "peak_events_in_one_second": 8
+    },
+    "OpenStack": {
+      "peak_events_in_one_second": 1
+    },
+    "Zookeeper": {
+      "peak_events_in_one_second": 6
+    }
+  },
+  "storms": {
+    "30_eps": {
+      "emitted": 600,
+      "delivered": 600,
+      "delivered_pct": 100.0,
+      "stored_in_db": 600,
+      "stored_pct": 100.0,
+      "total_offered_eps": 30
+    },
+    "99_eps": {
+      "emitted": 1980,
+      "delivered": 1980,
+      "delivered_pct": 100.0,
+      "stored_in_db": 1980,
+      "stored_pct": 100.0,
+      "total_offered_eps": 99
+    },
+    "201_eps": {
+      "emitted": 4020,
+      "delivered": 763,
+      "dropped_publisher_full": 2777,
+      "failed_after_retries": 480,
+      "delivered_pct": 18.98,
+      "stored_in_db": 778,
+      "stored_pct": 19.35,
+      "total_offered_eps": 201
+    },
+    "240_eps": {
+      "emitted": 4800,
+      "delivered": 611,
+      "dropped_publisher_full": 3661,
+      "failed_after_retries": 528,
+      "delivered_pct": 12.73,
+      "stored_in_db": 627,
+      "stored_pct": 13.06,
+      "total_offered_eps": 240
+    },
+    "270_eps": {
+      "emitted": 5400,
+      "delivered": 187,
+      "dropped_publisher_full": 4637,
+      "failed_after_retries": 576,
+      "delivered_pct": 3.46,
+      "stored_in_db": 203,
+      "stored_pct": 3.76,
+      "total_offered_eps": 270
+    },
+    "300_eps": {
+      "emitted": 6000,
+      "delivered": 216,
+      "dropped_publisher_full": 5208,
+      "failed_after_retries": 576,
+      "delivered_pct": 3.6,
+      "stored_in_db": 232,
+      "stored_pct": 3.87,
+      "total_offered_eps": 300
+    },
+    "399_eps": {
+      "emitted": 7980,
+      "delivered": 191,
+      "dropped_publisher_full": 7213,
+      "failed_after_retries": 576,
+      "delivered_pct": 2.39,
+      "stored_in_db": 207,
+      "stored_pct": 2.59,
+      "total_offered_eps": 399
+    },
+    "999_eps": {
+      "emitted": 19980,
+      "delivered": 188,
+      "dropped_publisher_full": 19215,
+      "failed_after_retries": 577,
+      "delivered_pct": 0.94,
+      "stored_in_db": 204,
+      "stored_pct": 1.02,
+      "total_offered_eps": 999
+    }
+  }
+}

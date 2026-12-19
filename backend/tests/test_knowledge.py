@@ -136,6 +136,8 @@ def client(store):
     engine = create_engine('sqlite:///:memory:', connect_args={'check_same_thread':False}, poolclass=StaticPool)
     Base.metadata.create_all(engine)
     factory = sessionmaker(bind=engine)
+    from app.database import seed_services
+    seed_services(factory, Settings())
     def session():
         with factory() as db: yield db
     app.dependency_overrides[get_store] = lambda: store

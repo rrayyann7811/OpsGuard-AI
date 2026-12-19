@@ -1,0 +1,114 @@
+{
+  "corpus": {
+    "postmortems": 240,
+    "by_category": {
+      "Config Errors": 59,
+      "Hardware/Power Failures": 15,
+      "Conflicts": 11,
+      "Time": 5,
+      "Database": 12,
+      "Uncategorized": 138
+    },
+    "median_words": 38
+  },
+  "schema_fit": {
+    "postmortems": 240,
+    "valid_as_is": 0,
+    "rejecting_fields": {
+      "id": 240,
+      "service_name": 240,
+      "error_type": 240,
+      "error_message": 240,
+      "root_cause": 240,
+      "resolution": 240,
+      "technology": 240,
+      "runbook": 240,
+      "http_status": 240,
+      "synthetic": 240
+    }
+  },
+  "retrieval": {
+    "embedder": "tfidf",
+    "corpus": 240,
+    "queries": 102,
+    "min_score": 0.25,
+    "queries_with_no_result_above_threshold": 96,
+    "macro_precision_at_3": 0.011,
+    "macro_top1_same_category": 0.02,
+    "macro_random_baseline": 0.081,
+    "per_category": {
+      "Config Errors": {
+        "queries": 59,
+        "precision_at_3": 0.056,
+        "top1_same_category": 0.102,
+        "random_baseline": 0.243
+      },
+      "Hardware/Power Failures": {
+        "queries": 15,
+        "precision_at_3": 0.0,
+        "top1_same_category": 0.0,
+        "random_baseline": 0.059
+      },
+      "Conflicts": {
+        "queries": 11,
+        "precision_at_3": 0.0,
+        "top1_same_category": 0.0,
+        "random_baseline": 0.042
+      },
+      "Time": {
+        "queries": 5,
+        "precision_at_3": 0.0,
+        "top1_same_category": 0.0,
+        "random_baseline": 0.017
+      },
+      "Database": {
+        "queries": 12,
+        "precision_at_3": 0.0,
+        "top1_same_category": 0.0,
+        "random_baseline": 0.046
+      }
+    }
+  },
+  "retrieval_no_threshold": {
+    "embedder": "tfidf",
+    "corpus": 240,
+    "queries": 102,
+    "min_score": -1.0,
+    "queries_with_no_result_above_threshold": 0,
+    "macro_precision_at_3": 0.326,
+    "macro_top1_same_category": 0.395,
+    "macro_random_baseline": 0.081,
+    "per_category": {
+      "Config Errors": {
+        "queries": 59,
+        "precision_at_3": 0.548,
+        "top1_same_category": 0.627,
+        "random_baseline": 0.243
+      },
+      "Hardware/Power Failures": {
+        "queries": 15,
+        "precision_at_3": 0.267,
+        "top1_same_category": 0.333,
+        "random_baseline": 0.059
+      },
+      "Conflicts": {
+        "queries": 11,
+        "precision_at_3": 0.0,
+        "top1_same_category": 0.0,
+        "random_baseline": 0.042
+      },
+      "Time": {
+        "queries": 5,
+        "precision_at_3": 0.4,
+        "top1_same_category": 0.6,
+        "random_baseline": 0.017
+      },
+      "Database": {
+        "queries": 12,
+        "precision_at_3": 0.417,
+        "top1_same_category": 0.417,
+        "random_baseline": 0.046
+      }
+    }
+  }
+}

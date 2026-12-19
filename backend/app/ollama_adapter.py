@@ -15,6 +15,7 @@ import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from app.config import Settings
 from app.agent_reports import AgentAnalysis, validate_analysis
+from app.service_catalog import source_roots
 from app.evidence_export import Evidence, clean_text, encoded, source_path
 
 
@@ -82,7 +83,7 @@ INJECTION = re.compile(r'ignore\s+(?:all\s+)?(?:previous|prior|above)\s+instruct
 
 def prepare_prompt(bundle, limit):
     if (set(bundle) != {'investigation_id','incident_id','service_name','evidence','limitations','read_only'}
-            or bundle['read_only'] is not True or bundle['service_name'] not in ('payment-service','order-service','user-service')):
+            or bundle['read_only'] is not True or bundle['service_name'] not in source_roots.get()):
         raise OllamaError('INVALID_EVIDENCE_BUNDLE')
     if len(encoded(bundle)) > 131072:
         raise OllamaError('OLLAMA_PROMPT_LIMIT')
