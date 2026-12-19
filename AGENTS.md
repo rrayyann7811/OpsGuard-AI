@@ -1,0 +1,7 @@
+- One task per branch: create feat/<short-name> from the latest main. Never commit to or push main directly.
+- Before committing, these must pass: `backend/.venv/bin/python -m pytest backend/tests -q`, `cd services && npm test`, `cd frontend && npm test && npm run typecheck && npm run lint && npm run format:check`.
+- Keep v1 incident events working unless the task explicitly says otherwise.
+- Every behaviour change gets tests; update docs/ whenever an API or data contract changes.
+- Never commit secrets, .env files, *.db, .venv, node_modules, downloaded datasets or model weights.
+- If a task touches grouping, ingestion, redaction or retrieval, run the matching benchmark in benchmarks/feasibility and add before/after numbers to docs/BENCHMARKS.md.
+- Finish by committing with a clear message, `git push -u origin <branch>`, and opening a PR with `gh pr create` that lists what changed, test results and benchmark numbers.

@@ -1,0 +1,555 @@
+{
+  "adaptations_forced_by_schema": {
+    "service_name": "Real system name not allowed (enum of 3 demo services); mapped onto one of them",
+    "http_status": "Infrastructure logs have no HTTP status; 500 invented for every event",
+    "request_id": "No request id in the logs; random UUID invented",
+    "endpoint": "No route in the logs; '/<system>' invented",
+    "duration_ms": "No duration in the logs; 0 invented",
+    "error_type": "No exception type in most logs; logger component used instead",
+    "stack_trace": "No stack traces in these logs; null"
+  },
+  "dataset": {
+    "events": 3573,
+    "by_system": {
+      "Apache": 595,
+      "HDFS": 80,
+      "OpenStack": 31,
+      "Android": 173,
+      "Hadoop": 960,
+      "BGL": 403,
+      "Zookeeper": 1331
+    },
+    "by_level": {
+      "error": 595,
+      "WARN": 2206,
+      "WARNING": 39,
+      "W": 170,
+      "E": 3,
+      "ERROR": 204,
+      "FATAL": 349,
+      "SEVERE": 7
+    }
+  },
+  "ingest_realistic": {
+    "events": 3573,
+    "accepted": 3573,
+    "status_counts": {
+      "200": 3573
+    },
+    "wall_s": 13.767,
+    "throughput_eps": 259.5,
+    "p50_ms": 7.67,
+    "p95_ms": 23.62,
+    "p99_ms": 184.34,
+    "max_ms": 1940.13
+  },
+  "rejections": [],
+  "offline_matches_server": true,
+  "grouping": {
+    "opsguard_current": {
+      "events": 3573,
+      "true_groups": 123,
+      "predicted_groups": 739,
+      "oversplit_factor": 6.01,
+      "alert_reduction": 0.7932,
+      "grouping_accuracy": 0.1592,
+      "homogeneity": 1.0,
+      "completeness": 0.7213,
+      "v_measure": 0.8381,
+      "ari": 0.7163
+    },
+    "opsguard_plus_variable_masking": {
+      "events": 3573,
+      "true_groups": 123,
+      "predicted_groups": 173,
+      "oversplit_factor": 1.41,
+      "alert_reduction": 0.9516,
+      "grouping_accuracy": 0.6334,
+      "homogeneity": 0.9998,
+      "completeness": 0.9813,
+      "v_measure": 0.9905,
+      "ari": 0.9974
+    },
+    "drain3_template_mining": {
+      "events": 3573,
+      "true_groups": 123,
+      "predicted_groups": 113,
+      "oversplit_factor": 0.92,
+      "alert_reduction": 0.9684,
+      "grouping_accuracy": 0.9891,
+      "homogeneity": 0.9966,
+      "completeness": 1.0,
+      "v_measure": 0.9983,
+      "ari": 0.9999
+    }
+  },
+  "grouping_per_system": {
+    "opsguard_current": {
+      "Android": {
+        "events": 173,
+        "true_groups": 15,
+        "predicted_groups": 21,
+        "oversplit_factor": 1.4,
+        "alert_reduction": 0.8786,
+        "grouping_accuracy": 0.3179,
+        "homogeneity": 1.0,
+        "completeness": 0.6749,
+        "v_measure": 0.8059,
+        "ari": 0.5377
+      },
+      "Apache": {
+        "events": 595,
+        "true_groups": 4,
+        "predicted_groups": 50,
+        "oversplit_factor": 12.5,
+        "alert_reduction": 0.916,
+        "grouping_accuracy": 0.0202,
+        "homogeneity": 1.0,
+        "completeness": 0.2703,
+        "v_measure": 0.4256,
+        "ari": 0.2675
+      },
+      "BGL": {
+        "events": 403,
+        "true_groups": 77,
+        "predicted_groups": 157,
+        "oversplit_factor": 2.04,
+        "alert_reduction": 0.6104,
+        "grouping_accuracy": 0.6824,
+        "homogeneity": 1.0,
+        "completeness": 0.8554,
+        "v_measure": 0.9221,
+        "ari": 0.9018
+      },
+      "HDFS": {
+        "events": 80,
+        "true_groups": 1,
+        "predicted_groups": 80,
+        "oversplit_factor": 80.0,
+        "alert_reduction": 0.0,
+        "grouping_accuracy": 0.0,
+        "homogeneity": 1.0,
+        "completeness": 0.0,
+        "v_measure": 0.0,
+        "ari": 0.0
+      },
+      "Hadoop": {
+        "events": 960,
+        "true_groups": 12,
+        "predicted_groups": 340,
+        "oversplit_factor": 28.33,
+        "alert_reduction": 0.6458,
+        "grouping_accuracy": 0.1604,
+        "homogeneity": 1.0,
+        "completeness": 0.3216,
+        "v_measure": 0.4867,
+        "ari": 0.4794
+      },
+      "OpenStack": {
+        "events": 31,
+        "true_groups": 2,
+        "predicted_groups": 2,
+        "oversplit_factor": 1.0,
+        "alert_reduction": 0.9355,
+        "grouping_accuracy": 1.0,
+        "homogeneity": 1.0,
+        "completeness": 1.0,
+        "v_measure": 1.0,
+        "ari": 1.0
+      },
+      "Zookeeper": {
+        "events": 1331,
+        "true_groups": 12,
+        "predicted_groups": 89,
+        "oversplit_factor": 7.42,
+        "alert_reduction": 0.9331,
+        "grouping_accuracy": 0.0316,
+        "homogeneity": 1.0,
+        "completeness": 0.7861,
+        "v_measure": 0.8802,
+        "ari": 0.8706
+      }
+    },
+    "opsguard_plus_variable_masking": {
+      "Android": {
+        "events": 173,
+        "true_groups": 15,
+        "predicted_groups": 15,
+        "oversplit_factor": 1.0,
+        "alert_reduction": 0.9133,
+        "grouping_accuracy": 1.0,
+        "homogeneity": 1.0,
+        "completeness": 1.0,
+        "v_measure": 1.0,
+        "ari": 1.0
+      },
+      "Apache": {
+        "events": 595,
+        "true_groups": 4,
+        "predicted_groups": 4,
+        "oversplit_factor": 1.0,
+        "alert_reduction": 0.9933,
+        "grouping_accuracy": 1.0,
+        "homogeneity": 1.0,
+        "completeness": 1.0,
+        "v_measure": 1.0,
+        "ari": 1.0
+      },
+      "BGL": {
+        "events": 403,
+        "true_groups": 77,
+        "predicted_groups": 92,
+        "oversplit_factor": 1.19,
+        "alert_reduction": 0.7717,
+        "grouping_accuracy": 0.8511,
+        "homogeneity": 0.9983,
+        "completeness": 0.9556,
+        "v_measure": 0.9764,
+        "ari": 0.9632
+      },
+      "HDFS": {
+        "events": 80,
+        "true_groups": 1,
+        "predicted_groups": 1,
+        "oversplit_factor": 1.0,
+        "alert_reduction": 0.9875,
+        "grouping_accuracy": 1.0,
+        "homogeneity": 1.0,
+        "completeness": 1.0,
+        "v_measure": 1.0,
+        "ari": 1.0
+      },
+      "Hadoop": {
+        "events": 960,
+        "true_groups": 12,
+        "predicted_groups": 12,
+        "oversplit_factor": 1.0,
+        "alert_reduction": 0.9875,
+        "grouping_accuracy": 1.0,
+        "homogeneity": 1.0,
+        "completeness": 1.0,
+        "v_measure": 1.0,
+        "ari": 1.0
+      },
+      "OpenStack": {
+        "events": 31,
+        "true_groups": 2,
+        "predicted_groups": 2,
+        "oversplit_factor": 1.0,
+        "alert_reduction": 0.9355,
+        "grouping_accuracy": 1.0,
+        "homogeneity": 1.0,
+        "completeness": 1.0,
+        "v_measure": 1.0,
+        "ari": 1.0
+      },
+      "Zookeeper": {
+        "events": 1331,
+        "true_groups": 12,
+        "predicted_groups": 47,
+        "oversplit_factor": 3.92,
+        "alert_reduction": 0.9647,
+        "grouping_accuracy": 0.0609,
+        "homogeneity": 1.0,
+        "completeness": 0.9452,
+        "v_measure": 0.9718,
+        "ari": 0.992
+      }
+    },
+    "drain3_template_mining": {
+      "Android": {
+        "events": 173,
+        "true_groups": 15,
+        "predicted_groups": 15,
+        "oversplit_factor": 1.0,
+        "alert_reduction": 0.9133,
+        "grouping_accuracy": 1.0,
+        "homogeneity": 1.0,
+        "completeness": 1.0,
+        "v_measure": 1.0,
+        "ari": 1.0
+      },
+      "Apache": {
+        "events": 595,
+        "true_groups": 4,
+        "predicted_groups": 4,
+        "oversplit_factor": 1.0,
+        "alert_reduction": 0.9933,
+        "grouping_accuracy": 1.0,
+        "homogeneity": 1.0,
+        "completeness": 1.0,
+        "v_measure": 1.0,
+        "ari": 1.0
+      },
+      "BGL": {
+        "events": 403,
+        "true_groups": 77,
+        "predicted_groups": 67,
+        "oversplit_factor": 0.87,
+        "alert_reduction": 0.8337,
+        "grouping_accuracy": 0.9032,
+        "homogeneity": 0.9743,
+        "completeness": 1.0,
+        "v_measure": 0.987,
+        "ari": 0.986
+      },
+      "HDFS": {
+        "events": 80,
+        "true_groups": 1,
+        "predicted_groups": 1,
+        "oversplit_factor": 1.0,
+        "alert_reduction": 0.9875,
+        "grouping_accuracy": 1.0,
+        "homogeneity": 1.0,
+        "completeness": 1.0,
+        "v_measure": 1.0,
+        "ari": 1.0
+      },
+      "Hadoop": {
+        "events": 960,
+        "true_groups": 12,
+        "predicted_groups": 12,
+        "oversplit_factor": 1.0,
+        "alert_reduction": 0.9875,
+        "grouping_accuracy": 1.0,
+        "homogeneity": 1.0,
+        "completeness": 1.0,
+        "v_measure": 1.0,
+        "ari": 1.0
+      },
+      "OpenStack": {
+        "events": 31,
+        "true_groups": 2,
+        "predicted_groups": 2,
+        "oversplit_factor": 1.0,
+        "alert_reduction": 0.9355,
+        "grouping_accuracy": 1.0,
+        "homogeneity": 1.0,
+        "completeness": 1.0,
+        "v_measure": 1.0,
+        "ari": 1.0
+      },
+      "Zookeeper": {
+        "events": 1331,
+        "true_groups": 12,
+        "predicted_groups": 12,
+        "oversplit_factor": 1.0,
+        "alert_reduction": 0.991,
+        "grouping_accuracy": 1.0,
+        "homogeneity": 1.0,
+        "completeness": 1.0,
+        "v_measure": 1.0,
+        "ari": 1.0
+      }
+    }
+  },
+  "worst_oversplits": [
+    {
+      "true_template": "Hadoop:E44",
+      "incidents_created": 326,
+      "sample_messages": [
+        "Failed to renew lease for [DFSClient_NONMAPREDUCE_1537864556_1] for 30 seconds.  Will retry shortly ...",
+        "Failed to renew lease for [DFSClient_NONMAPREDUCE_1537864556_1] for 31 seconds.  Will retry shortly ...",
+        "Failed to renew lease for [DFSClient_NONMAPREDUCE_1537864556_1] for 32 seconds.  Will retry shortly ..."
+      ]
+    },
+    {
+      "true_template": "HDFS:E3",
+      "incidents_created": 80,
+      "sample_messages": [
+        "10.251.30.85:50010:Got exception while serving blk_-2918118818249673980 to /10.251.90.64:",
+        "10.251.126.255:50010:Got exception while serving blk_8376667364205250596 to /10.251.91.159:",
+        "10.251.123.132:50010:Got exception while serving blk_3763728533434719668 to /10.251.38.214:"
+      ]
+    },
+    {
+      "true_template": "Zookeeper:E12",
+      "incidents_created": 39,
+      "sample_messages": [
+        "Connection request from old client /10.10.34.19:33442; will be dropped if server is in r-o mode",
+        "Connection request from old client /10.10.34.20:56418; will be dropped if server is in r-o mode",
+        "Connection request from old client /10.10.34.42:34164; will be dropped if server is in r-o mode"
+      ]
+    },
+    {
+      "true_template": "Apache:E4",
+      "incidents_created": 32,
+      "sample_messages": [
+        "[client 222.166.160.184] Directory index forbidden by rule: /var/www/html/",
+        "[client 63.13.186.196] Directory index forbidden by rule: /var/www/html/",
+        "[client 147.31.138.75] Directory index forbidden by rule: /var/www/html/"
+      ]
+    },
+    {
+      "true_template": "Zookeeper:E1",
+      "incidents_created": 19,
+      "sample_messages": [
+        "******* GOODBYE /10.10.34.12:35276 ********",
+        "******* GOODBYE /10.10.34.11:52264 ********",
+        "******* GOODBYE /10.10.34.11:52308 ********"
+      ]
+    }
+  ],
+  "dedup_window_simulation": {
+    "Android": {
+      "events": 173,
+      "span_hours": 0.04,
+      "distinct_signatures": 21,
+      "incidents_with_300s_window": 21
+    },
+    "Apache": {
+      "events": 595,
+      "span_hours": 38.47,
+      "distinct_signatures": 50,
+      "incidents_with_300s_window": 192
+    },
+    "BGL": {
+      "events": 403,
+      "span_hours": 4925.82,
+      "distinct_signatures": 157,
+      "incidents_with_300s_window": 235
+    },
+    "HDFS": {
+      "events": 80,
+      "span_hours": 28.06,
+      "distinct_signatures": 80,
+      "incidents_with_300s_window": 80
+    },
+    "Hadoop": {
+      "events": 960,
+      "span_hours": 0.11,
+      "distinct_signatures": 340,
+      "incidents_with_300s_window": 340
+    },
+    "OpenStack": {
+      "events": 31,
+      "span_hours": 0.23,
+      "distinct_signatures": 2,
+      "incidents_with_300s_window": 2
+    },
+    "Zookeeper": {
+      "events": 1331,
+      "span_hours": 641.64,
+      "distinct_signatures": 89,
+      "incidents_with_300s_window": 186
+    }
+  },
+  "redaction_audit": {
+    "events": 3573,
+    "ip_after_redaction": 765,
+    "hostname_after_redaction": 2
+  },
+  "load": {
+    "concurrency_1": {
+      "events": 32000,
+      "accepted": 32000,
+      "status_counts": {
+        "200": 32000
+      },
+      "wall_s": 142.374,
+      "throughput_eps": 224.8,
+      "p50_ms": 4.37,
+      "p95_ms": 5.53,
+      "p99_ms": 6.6,
+      "max_ms": 204.09,
+      "throughput_by_fifth_eps": [
+        224.0,
+        220.3,
+        233.7,
+        211.9,
+        235.6
+      ],
+      "incidents_created": 15077,
+      "db_mb": 41.09,
+      "true_templates": 1363
+    },
+    "concurrency_8": {
+      "events": 32000,
+      "accepted": 32000,
+      "status_counts": {
+        "200": 32000
+      },
+      "wall_s": 132.189,
+      "throughput_eps": 242.1,
+      "p50_ms": 8.69,
+      "p95_ms": 110.73,
+      "p99_ms": 644.79,
+      "max_ms": 3444.06,
+      "throughput_by_fifth_eps": [
+        233.4,
+        241.0,
+        241.1,
+        244.6,
+        251.0
+      ],
+      "incidents_created": 15077,
+      "db_mb": 41.02,
+      "true_templates": 1363
+    },
+    "concurrency_32": {
+      "events": 32000,
+      "accepted": 31968,
+      "status_counts": {
+        "200": 31968,
+        "transport:ReadTimeout": 32
+      },
+      "wall_s": 174.756,
+      "throughput_eps": 182.9,
+      "p50_ms": 89.89,
+      "p95_ms": 410.4,
+      "p99_ms": 1208.85,
+      "max_ms": 3623.94,
+      "throughput_by_fifth_eps": [
+        107.7,
+        219.5,
+        225.3,
+        220.6,
+        221.4
+      ],
+      "incidents_created": 15077,
+      "db_mb": 41.02,
+      "true_templates": 1363
+    }
+  },
+  "dedup_window_comparison": {
+    "opsguard_current": {
+      "total_300s": 1056,
+      "total_24h": 762,
+      "per_system_300s": {
+        "Android": 21,
+        "Apache": 192,
+        "BGL": 235,
+        "HDFS": 80,
+        "Hadoop": 340,
+        "OpenStack": 2,
+        "Zookeeper": 186
+      }
+    },
+    "masking": {
+      "total_300s": 555,
+      "total_24h": 233,
+      "per_system_300s": {
+        "Android": 15,
+        "Apache": 113,
+        "BGL": 218,
+        "HDFS": 38,
+        "Hadoop": 12,
+        "OpenStack": 2,
+        "Zookeeper": 157
+      }
+    },
+    "drain3": {
+      "total_300s": 517,
+      "total_24h": 189,
+      "per_system_300s": {
+        "Android": 15,
+        "Apache": 113,
+        "BGL": 208,
+        "HDFS": 38,
+        "Hadoop": 12,
+        "OpenStack": 2,
+        "Zookeeper": 129
+      }
+    }
+  }
+}
