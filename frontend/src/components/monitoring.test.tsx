@@ -106,7 +106,13 @@ afterEach(async () => {
 });
 describe('live incident experience', () => {
   it('renders persisted list, severity/status/service filters and details', async () => {
-    await act(async () => root.render(<IncidentTable />));
+    await act(async () =>
+      root.render(
+        <MonitoringProvider>
+          <IncidentTable />
+        </MonitoringProvider>,
+      ),
+    );
     await flush();
     expect(host.textContent).toContain(incident.title);
     expect(host.textContent).toContain('2');
@@ -266,7 +272,13 @@ it('shows detail errors and cleans both detail timers', async () => {
 it('opens the incident list with the selected service from a service-directory link', async () => {
   window.history.replaceState({}, '', '/incidents?service=payment-service');
   try {
-    await act(async () => root.render(<IncidentTable />));
+    await act(async () =>
+      root.render(
+        <MonitoringProvider>
+          <IncidentTable />
+        </MonitoringProvider>,
+      ),
+    );
     await flush();
     expect((host.querySelector('[aria-label="Filter service"]') as HTMLSelectElement).value).toBe(
       'payment-service',
@@ -314,4 +326,46 @@ it('shows a genuine zero-data severity state and service incident summary', asyn
   expect(host.textContent).toContain('No incidents yet');
   expect(host.textContent).toContain('failed health checks alone do not create incident records');
   expect(host.querySelector('tbody tr')?.textContent).toBe('payment-service000');
+});
+
+it('renders non-HTTP events and registered services', async () => {
+  vi.stubGlobal('fetch', async (url: string) => ({
+    ok: true,
+    json: async () => {
+      if (url.endsWith('/services')) return { items: [{ service_name: 'hdfs' }] };
+      if (url.includes('/events?'))
+        return {
+          items: [
+            {
+              event_id: 'log',
+              schema_version: '2',
+              source: 'syslog',
+              level: 'FATAL',
+              count: 42,
+              attributes: { node: 'hdfs-node' },
+              timestamp: incident.last_seen,
+              error_message: 'disk failed',
+            },
+          ],
+          total: 1,
+        };
+      if (url.endsWith('/incident-1'))
+        return { incident: { ...incident, http_status: null, endpoint: null } };
+      return { items: [], total: 0 };
+    },
+  }));
+  await act(async () =>
+    root.render(
+      <MonitoringProvider>
+        <IncidentTable />
+        <IncidentDetails id="incident-1" />
+      </MonitoringProvider>,
+    ),
+  );
+  await flush();
+  expect(host.querySelector('option[value="hdfs"]')).toBeTruthy();
+  expect(host.textContent).toContain('syslog · FATAL · Count 42');
+  expect(host.textContent).toContain('hdfs-node');
+  expect(host.textContent).not.toContain('HTTP ');
+  expect(host.textContent).not.toContain('Request ');
 });

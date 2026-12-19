@@ -10,6 +10,7 @@ import stat
 import subprocess
 import time
 from app.incidents import redact
+from app.service_catalog import approved_roots, source_roots
 
 SOURCE_SUFFIXES = {'.js','.mjs','.cjs','.ts'}
 
@@ -59,9 +60,7 @@ class RepositoryReader:
         if not (self.root/'services').is_dir(): raise ValueError('Approved repository lacks services directory')
 
     def allowed(self, service):
-        if service not in ('user-service','order-service','payment-service'):
-            raise ValueError('Unknown service')
-        return [Path('services/shared'),Path('services/fixtures'),Path('services')/service]
+        return approved_roots(service)
 
     def safe_file(self, relative, service):
         path = Path(relative)
@@ -146,7 +145,7 @@ class RepositoryReader:
         for path in paths:
             if Path(path).is_absolute() or '..' in Path(path).parts or not str(path).startswith('services/') or Path(path).suffix not in SOURCE_SUFFIXES or any(part.startswith('.') for part in Path(path).parts):
                 raise ValueError('Unscoped Git path')
-            if not any(Path(path).is_relative_to(root) for service in ('user-service','order-service','payment-service') for root in self.allowed(service)):
+            if not any(Path(path).is_relative_to(root) for service in source_roots.get() for root in self.allowed(service)):
                 raise ValueError('Git path outside allowlisted service roots')
             current=self.root
             for part in Path(path).parts:

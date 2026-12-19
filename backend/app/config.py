@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     incident_webhook_token: str = ""
     incident_management_token: str = ""
     enable_incident_management: bool = False
+    auto_register_services: bool = True
     grouping_mode: Literal["template", "legacy"] = "template"
     template_state_path: Path | None = None
     dedup_window_seconds: int = Field(300, ge=1, le=86400)

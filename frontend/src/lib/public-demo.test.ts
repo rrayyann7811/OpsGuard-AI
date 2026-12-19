@@ -9,7 +9,7 @@ afterEach(() => {
 it('filters and details use consistent explicitly synthetic records', () => {
   const page = publicDemoData(
     '/api/incidents?service=payment-service&severity=high&status=OPEN',
-  ) as { items: { id: string }[]; total: number };
+  ) as { items: { id: string; service_name: string }[]; total: number };
   expect(page.total).toBe(1);
   expect(page.items[0].id).toMatch(/^DEMO-/);
   expect(publicDemoData('/api/incidents?severity=critical')).toMatchObject({ total: 0 });
@@ -17,7 +17,7 @@ it('filters and details use consistent explicitly synthetic records', () => {
   expect(publicDemoData(`/api/incidents/${page.items[0].id}/events`)).toMatchObject({ total: 2 });
   expect(publicDemoData('/api/investigations')).toMatchObject({ total: 0 });
   expect(publicDemoData('/api/services')).toMatchObject({
-    items: [{ status: 'Unknown' }, { status: 'Unknown' }, { status: 'Unknown' }],
+    items: [{ status: 'Unknown', service_name: page.items[0].service_name }],
   });
 });
 it('all public data and action boundaries avoid HTTP, even with an API origin configured', async () => {

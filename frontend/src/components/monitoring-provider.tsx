@@ -52,6 +52,9 @@ export function MonitoringProvider({ children }: { children: React.ReactNode }) 
   const state = useMonitoringState();
   return <Context.Provider value={state}>{children}</Context.Provider>;
 }
+export function useServiceRegistry() {
+  return useContext(Context)?.services.data?.items ?? [];
+}
 export function useMonitoring() {
   const context = useContext(Context);
   if (!context) throw new Error('MonitoringProvider is required');

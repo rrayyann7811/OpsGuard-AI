@@ -35,3 +35,16 @@ def test_load_is_optional(tmp_path, skip_load):
         assert "load" not in report
     else:
         assert report["load"]["concurrency_1"]["accepted"] == 14
+
+
+def test_v2_adapter_uses_system_and_omits_http(tmp_path):
+    import loghub_events
+    folder = tmp_path / "HDFS"
+    folder.mkdir()
+    (folder / "HDFS_2k.log_structured.csv").write_text(
+        "Level,Content,EventId,Component,Date,Time\nFATAL,Block lost,E1,DataNode,081109,203615\n"
+    )
+    event = loghub_events.build(tmp_path, ["HDFS"])[0]["event"]
+    assert event["schema_version"] == "2" and event["service_name"] == "hdfs"
+    assert event["severity"] == "critical" and event["timestamp"].startswith("2008-11-09")
+    assert not {"endpoint", "http_status", "request_id", "duration_ms"} & event.keys()

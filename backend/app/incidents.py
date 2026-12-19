@@ -6,15 +6,17 @@ from datetime import datetime, timedelta, timezone
 from typing import Literal, Annotated
 from uuid import UUID
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
-from pydantic import BaseModel, ConfigDict, Field, AwareDatetime, UUID4, field_validator
+from pydantic import BaseModel, ConfigDict, Field, AwareDatetime, UUID4, field_validator, model_validator
 from sqlalchemy import select, func, or_
 from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.database import get_db
-from app.models import Incident, IncidentEvent, now
+from app.models import Incident, IncidentEvent, Service as RegisteredService, now
+from app.service_catalog import ServiceName, V1Service
+from app.monitor import unknown
 
 router = APIRouter(prefix="/api", tags=["Incidents"])
-Service = Literal["user-service", "order-service", "payment-service"]
+
 Status = Literal["OPEN", "INVESTIGATING", "RESOLVED"]
 Severity = Literal["critical", "high", "medium", "low"]
 
@@ -22,7 +24,7 @@ Severity = Literal["critical", "high", "medium", "low"]
 class EventInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     event_id: UUID4
-    service_name: Service
+    service_name: V1Service
     timestamp: AwareDatetime
     severity: Literal["warning", "error"]
     error_type: str = Field(min_length=1, max_length=128)
@@ -39,6 +41,48 @@ class EventInput(BaseModel):
         if not value.strip():
             raise ValueError("Nonempty text required")
         return value
+
+
+LEVELS = {
+    "FATAL": "critical", "CRITICAL": "critical", "EMERG": "critical", "ALERT": "critical",
+    "ERROR": "error", "SEVERE": "error", "WARN": "warning", "WARNING": "warning",
+}
+AttributeKey = Annotated[str, Field(max_length=64)]
+AttributeValue = Annotated[str, Field(max_length=512)] | int | float | bool
+
+
+class EventV2(EventInput):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    schema_version: Literal["2"]
+    service_name: ServiceName
+    severity: Literal["warning", "error", "critical"] | None = None
+    level: str | None = Field(None, min_length=1, max_length=64)
+    stack_trace: str | None = Field(None, max_length=16384)
+    http_status: int | None = Field(None, ge=400, le=599, strict=True)
+    endpoint: str | None = Field(None, max_length=512, pattern=r"^/")
+    request_id: UUID4 | None = None
+    duration_ms: float | None = Field(None, ge=0, le=86400000, strict=True)
+    attributes: dict[AttributeKey, AttributeValue] = Field(default_factory=dict, max_length=32)
+    count: int = Field(1, strict=True, ge=1, le=1_000_000)
+    source: Literal["app", "syslog", "k8s", "otel", "other"] = "other"
+
+    @field_validator("attributes", mode="before")
+    @classmethod
+    def scalar_values(cls, attrs):
+        if not isinstance(attrs, dict) or any(type(v) not in (str, int, float, bool)
+                                               or len(str(v)) > 512 for v in attrs.values()):
+            raise ValueError("Expected bounded scalar attributes")
+        return attrs
+
+    @model_validator(mode="after")
+    def resolve_level(self):
+        mapped = LEVELS.get((self.level or "").upper())
+        if mapped and self.severity and mapped != self.severity:
+            raise ValueError("Conflicting severity and level")
+        self.severity = mapped or self.severity
+        if not self.severity:
+            raise ValueError("Provide severity or a recognized level")
+        return self
 
 
 def redact(value):
@@ -97,22 +141,37 @@ def find(db, incident_id):
 
 
 @router.post("/incidents/events", dependencies=[Depends(webhook_auth)])
-def ingest(request: Request, event: EventInput, db: Session = Depends(get_db)):
+def ingest(request: Request, event: EventInput | EventV2, db: Session = Depends(get_db)):
     # SQLite write serialization also covers competing first deliveries.
     if db.bind.dialect.name == "sqlite":
         db.connection().exec_driver_sql("BEGIN IMMEDIATE")
+    if not db.get(RegisteredService, event.service_name):
+        if not get_settings().auto_register_services:
+            raise HTTPException(422, "Service is not registered")
+        db.add(RegisteredService(name=event.service_name, display_name=event.service_name))
     prior = db.scalar(select(IncidentEvent).where(IncidentEvent.event_id == str(event.event_id)))
     if prior:
         result = {"duplicate": True, "incident": incident_json(find(db, prior.incident_id))}
         db.rollback()
         return result
     evidence = event.model_dump(mode="json")
+    count = 1
+    if isinstance(event, EventV2):
+        count = event.count
+        evidence["attributes"] = {
+            redact(key): ("[REDACTED]" if re.search(r"password|passwd|token|secret|authorization|api[_-]?key", key, re.I)
+                          else redact(value) if isinstance(value, str) else value)
+            for key, value in event.attributes.items()
+        }
+        if event.level:
+            evidence["level"] = redact(event.level)
     for key in ("error_message", "error_type", "stack_trace", "endpoint"):
         if evidence[key] is not None:
             evidence[key] = redact(evidence[key])
     evidence["error_type"] = evidence["error_type"].strip()
     # Queries and fragments are never part of the route evidence.
-    evidence["endpoint"] = evidence["endpoint"].split("?", 1)[0].split("#", 1)[0]
+    if evidence["endpoint"]:
+        evidence["endpoint"] = evidence["endpoint"].split("?", 1)[0].split("#", 1)[0]
     if get_settings().grouping_mode == "legacy":
         sig, template = signature(evidence), None
     else:
@@ -121,9 +180,12 @@ def ingest(request: Request, event: EventInput, db: Session = Depends(get_db)):
     cutoff = received - timedelta(seconds=max(1, get_settings().dedup_window_seconds))
     row = db.scalar(select(Incident).where(Incident.error_signature == sig, Incident.status != "RESOLVED", Incident.last_received_at >= cutoff).order_by(Incident.updated_at.desc()).limit(1))
     source_time = event.timestamp.astimezone(timezone.utc).replace(tzinfo=None)
+    critical = event.severity == "critical" or event.http_status in (503, 504)
     if row:
+        if critical:
+            row.severity = "critical"
         row.template = template
-        row.occurrence_count += 1
+        row.occurrence_count += count
         row.first_seen = min(row.first_seen, source_time)
         row.last_seen = max(row.last_seen, source_time)
         row.updated_at = received
@@ -131,15 +193,15 @@ def ingest(request: Request, event: EventInput, db: Session = Depends(get_db)):
     else:
         previous = db.scalar(select(Incident.id).where(Incident.error_signature == sig)
                              .order_by(Incident.last_received_at.desc()).limit(1))
-        row = Incident(template=template, recurrence_of=previous, service_name=event.service_name, title=f"{evidence['error_type']}: {event.service_name}",
-            severity="critical" if event.http_status in (503, 504) else "high" if event.severity == "error" else "medium",
+        row = Incident(occurrence_count=count, template=template, recurrence_of=previous, service_name=event.service_name, title=f"{evidence['error_type']}: {event.service_name}",
+            severity="critical" if critical else "high" if event.severity == "error" else "medium",
             status="OPEN", error_signature=sig, error_type=evidence["error_type"], error_message=evidence["error_message"],
             stack_trace=evidence["stack_trace"], endpoint=evidence["endpoint"], http_status=event.http_status,
-            first_seen=source_time, last_seen=source_time, occurrence_count=1, created_at=received, updated_at=received, last_received_at=received)
+            first_seen=source_time, last_seen=source_time, created_at=received, updated_at=received, last_received_at=received)
         db.add(row)
         db.flush()
     db.add(IncidentEvent(event_id=str(event.event_id), incident_id=row.id, timestamp=source_time,
-        request_id=str(event.request_id), error_type=evidence["error_type"], message=evidence["error_message"],
+        request_id=str(event.request_id) if event.request_id else None, error_type=evidence["error_type"], message=evidence["error_message"],
         http_status=event.http_status, duration_ms=event.duration_ms, evidence=evidence))
     db.commit()
     return {"duplicate": False, "incident": incident_json(row)}
@@ -156,7 +218,7 @@ def summary(db: Session = Depends(get_db)):
 
 @router.get("/incidents")
 def list_incidents(page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=100),
-    severity: Severity | None = None, status: Status | None = None, service: Service | None = None,
+    severity: Severity | None = None, status: Status | None = None, service: ServiceName | None = None,
     search: str = Query("", max_length=200), db: Session = Depends(get_db)):
     filters = []
     if severity: filters.append(Incident.severity == severity)
@@ -210,5 +272,9 @@ def services(request: Request, db: Session = Depends(get_db)):
         item = totals.setdefault(service, {'total':0, 'active':0, 'resolved':0})
         item['total'] += count
         item['resolved' if status == 'RESOLVED' else 'active'] += count
-    return {"items": [{**state, 'incident_summary':totals.get(state['service_name'], {'total':0,'active':0,'resolved':0})}
-                       for state in request.app.state.monitor.states.values()]}
+    return {"items": [
+        {**request.app.state.monitor.states.get(service.name, unknown(service.name)),
+         "display_name": service.display_name, "monitored": bool(service.base_url),
+         "incident_summary": totals.get(service.name, {"total": 0, "active": 0, "resolved": 0})}
+        for service in db.scalars(select(RegisteredService).order_by(RegisteredService.name))
+    ]}
