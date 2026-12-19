@@ -27,6 +27,8 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(app):
+    if settings.grouping_mode == "template" and engine.dialect.name != "sqlite" and not settings.template_state_path:
+        raise RuntimeError("TEMPLATE_STATE_PATH is required for template grouping with a non-SQLite database")
     initialize_database(engine)
     factory = sessionmaker(bind=engine)
     seed_services(factory, settings)
