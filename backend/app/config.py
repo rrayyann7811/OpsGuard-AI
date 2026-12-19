@@ -14,6 +14,12 @@ class Settings(BaseSettings):
     incident_webhook_token: str = ""
     incident_management_token: str = ""
     enable_incident_management: bool = False
+    ingest_queue_size: int = Field(10000, ge=1)
+    ingest_batch_size: int = Field(200, ge=1, le=10000)
+    ingest_batch_max_wait_ms: int = Field(50, ge=0, le=60000)
+    ingest_shutdown_timeout_seconds: float = Field(10, gt=0)
+    pool_size: int = Field(5, ge=1)
+    max_overflow: int = Field(10, ge=0)
     auto_register_services: bool = True
     grouping_mode: Literal["template", "legacy"] = "template"
     template_state_path: Path | None = None

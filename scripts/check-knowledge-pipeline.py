@@ -42,7 +42,7 @@ def main():
                 severity='error',error_type='CalculationRegression',error_message='Payment total violated fee invariant',
                 stack_trace='Fee subtraction detected\n at calculate (/app/payment.js:4:2)',http_status=500,
                 request_id=str(uuid4()),endpoint='/payments',duration_ms=1)
-            request = Request(api+'/api/incidents/events', data=json.dumps(event).encode(), headers={'Content-Type':'application/json','Authorization':'Bearer '+token})
+            request = Request(api+'/api/incidents/events?wait=true', data=json.dumps(event).encode(), headers={'Content-Type':'application/json','Authorization':'Bearer '+token})
             with urlopen(request) as response: incident = json.load(response)['incident']
             subprocess.run(['npm','test','--','integration/live-knowledge.test.tsx'], cwd=ROOT/'frontend',
                 env={**env,'NEXT_PUBLIC_API_URL':api,'OPSGUARD_LIVE_KNOWLEDGE_ID':incident['id']}, check=True)

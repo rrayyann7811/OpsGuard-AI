@@ -28,6 +28,8 @@ def test_load_is_optional(tmp_path, skip_load):
     subprocess.run(command, check=True, timeout=90)
     report = json.loads(output.read_text())
     assert report["ingest_realistic"]["accepted"] == 7
+    assert report["ingest_realistic"]["status_counts"] == {"202": 7}
+    assert report["offline_matches_server"]
     assert report["grouping"]["opsguard_current"]["events"] == 7
     assert report["redaction_audit"]["events"] == 7
     assert "dedup_window_simulation" in report
@@ -71,3 +73,19 @@ def test_heldout_splits_and_full_input(tmp_path, monkeypatch):
     assert sum(row["split"] == "unseen" for row in report["systems"].values()) == 9
     for split in ("tuned", "unseen"):
         assert report["mean_accuracy"][split] == {"legacy": 0, "template": 1}
+
+
+def test_storm_counts_occurrences_after_writer_drains(tmp_path):
+    from storm_eval import Server, storm
+    from uuid import uuid4
+
+    event = {
+        "event_id": str(uuid4()), "schema_version": "2", "service_name": "demo",
+        "level": "ERROR", "error_message": "failure 123", "error_type": "test",
+        "timestamp": "2026-12-01T00:00:00Z",
+    }
+    with Server(HERE.parents[1] / "backend", tmp_path) as server:
+        report = storm(server, [event], rate=120, seconds=.25)
+    assert report["stored_in_db"] == report["sent"] == report["emitted"] == 30
+    assert report["stored_rows"] == 3 and report["aggregated"] == 27
+    assert report["responses_202"] == 3 and report["p99_202_ms"] > 0

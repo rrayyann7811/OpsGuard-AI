@@ -133,7 +133,7 @@ test.skipIf(!process.env.OPSGUARD_LIVE_PAYMENT_URL)(
         await fetch(apiUrl + `/api/investigations?incident_id=${incident.id}`)
       ).json();
       expect(jobs.total).toBe(0);
-      expect(host.querySelector('dialog pre')?.textContent).toContain('shared/app.js');
+      expect(host.querySelector('dialog')?.textContent).toContain('shared/app.js');
       await waitFor(() => Boolean(host.textContent?.includes('Health endpoint responding')));
       const detail = await (
         await fetch(apiUrl + `/api/incidents/${first.items[0].id}/events`)

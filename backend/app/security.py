@@ -8,13 +8,14 @@ class BodyLimit:
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http" or scope["method"] not in ("POST", "PATCH"):
             return await self.app(scope, receive, send)
+        limit = 500 * (self.limit + 2) + 32 if scope["path"] == "/api/incidents/events/batch" else self.limit
         chunks, size = [], 0
         while True:
             message = await receive()
             if message["type"] == "http.disconnect":
                 return
             size += len(message.get("body", b""))
-            if size > self.limit:
+            if size > limit:
                 return await JSONResponse({"detail": "Request body too large"}, status_code=413)(scope, receive, send)
             chunks.append(message)
             if not message.get("more_body", False): break

@@ -84,6 +84,15 @@ async def replay(port, items, concurrency):
         t0 = time.perf_counter()
         await asyncio.gather(*(one(i, it) for i, it in enumerate(items)))
         wall = time.perf_counter() - t0
+        accepted = sum(r["code"] == 202 for r in results)
+        deadline = time.perf_counter() + 180
+        while True:
+            stats = (await client.get("/api/health")).json()["ingest"]
+            if stats["written"] + stats["duplicates"] >= accepted:
+                break
+            if time.perf_counter() >= deadline:
+                raise RuntimeError(f"Writer did not finish: {stats}")
+            await asyncio.sleep(.05)
     return results, wall, t0
 
 
@@ -93,7 +102,7 @@ def pct(values, p):
 
 
 def latency_summary(results, wall, n):
-    ok = [r["ms"] for r in results if r["code"] == 200]
+    ok = [r["ms"] for r in results if r["code"] == 202]
     return {"events": n, "accepted": len(ok), "status_counts": dict(Counter(str(r["code"]) for r in results)),
             "wall_s": round(wall, 3), "throughput_eps": round(len(ok) / wall, 1),
             "p50_ms": round(pct(ok, 50), 2), "p95_ms": round(pct(ok, 95), 2), "p99_ms": round(pct(ok, 99), 2),
@@ -300,7 +309,7 @@ def run_load(args, report):
             results, wall, t0 = asyncio.run(replay(srv.port, stress, conc))
             summary = latency_summary(results, wall, len(stress))
             # throughput in successive fifths of the run, to see degradation as the DB grows
-            done = sorted(r["t_done"] - t0 for r in results if r["code"] == 200)
+            done = sorted(r["t_done"] - t0 for r in results if r["code"] == 202)
             fifth = len(done) // 5
             summary["throughput_by_fifth_eps"] = [round(fifth / (done[(k + 1) * fifth - 1] - (done[k * fifth - 1] if k else 0)), 1) for k in range(5)]
             with sqlite3.connect(srv.db) as conn:

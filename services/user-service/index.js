@@ -7,14 +7,15 @@ if (
   process.env.NODE_ENV !== "development"
 )
   throw new Error("Fault injection requires NODE_ENV=development");
-const server = createApp("user-service").listen(
-  port,
-  process.env.HOST ?? "127.0.0.1",
-);
+const app = createApp("user-service");
+const server = app.listen(port, process.env.HOST ?? "127.0.0.1");
 server.requestTimeout = 5000;
 server.headersTimeout = 5000;
 for (const signal of ["SIGINT", "SIGTERM"])
   process.on(signal, () => {
-    server.close(() => process.exit(0));
-    setTimeout(() => process.exit(1), 5000).unref();
+    server.close(async () => {
+      await app.locals.publisher?.flush();
+      process.exit(0);
+    });
+    setTimeout(() => process.exit(1), 6000).unref();
   });

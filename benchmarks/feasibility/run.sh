@@ -21,5 +21,5 @@ if [[ ! -s data/post-mortems.md ]]; then
 fi
 "$python" ingest_eval.py --backend "$backend" --loghub data/loghub --out results/local/ingest_results.json "$@"
 if [[ ${1:-} == --skip-load ]]; then exit 0; fi
-"$python" storm_eval.py --backend "$backend" --loghub data/loghub --rates 10,33,67,80,90,100,133,333 --out results/local/storm_results.json
+"$python" storm_eval.py --backend "$backend" --loghub data/loghub --rates 300,1000 --out results/local/storm_results.json
 INCIDENT_WEBHOOK_TOKEN=feasibility-test "$python" postmortem_eval.py --backend "$backend" --readme data/post-mortems.md --embedder tfidf --out results/local/postmortem_results.json

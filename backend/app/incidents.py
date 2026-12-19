@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 import hmac
 import json
@@ -5,8 +6,9 @@ import re
 from datetime import datetime, timedelta, timezone
 from typing import Literal, Annotated
 from uuid import UUID
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
-from pydantic import BaseModel, ConfigDict, Field, AwareDatetime, UUID4, field_validator, model_validator
+from fastapi import Body, APIRouter, Depends, Header, HTTPException, Query, Request
+from fastapi.responses import JSONResponse
+from pydantic import TypeAdapter, BaseModel, ConfigDict, Field, AwareDatetime, UUID4, field_validator, model_validator
 from sqlalchemy import select, func, or_
 from sqlalchemy.orm import Session
 from app.config import get_settings
@@ -111,7 +113,7 @@ def authenticate(authorization, token):
         raise HTTPException(401, "Invalid credentials", headers={"WWW-Authenticate": "Bearer"})
 
 
-def webhook_auth(authorization: Annotated[str | None, Header()] = None):
+async def webhook_auth(authorization: Annotated[str | None, Header()] = None):
     authenticate(authorization, get_settings().incident_webhook_token)
 
 
@@ -140,20 +142,104 @@ def find(db, incident_id):
     return row
 
 
-@router.post("/incidents/events", dependencies=[Depends(webhook_auth)])
-def ingest(request: Request, event: EventInput | EventV2, db: Session = Depends(get_db)):
-    # SQLite write serialization also covers competing first deliveries.
-    if db.bind.dialect.name == "sqlite":
-        db.connection().exec_driver_sql("BEGIN IMMEDIATE")
-    if not db.get(RegisteredService, event.service_name):
-        if not get_settings().auto_register_services:
-            raise HTTPException(422, "Service is not registered")
-        db.add(RegisteredService(name=event.service_name, display_name=event.service_name))
-    prior = db.scalar(select(IncidentEvent).where(IncidentEvent.event_id == str(event.event_id)))
-    if prior:
-        result = {"duplicate": True, "incident": incident_json(find(db, prior.incident_id))}
-        db.rollback()
-        return result
+def registered(factory, names):
+    with factory() as db:
+        return set(db.scalars(select(RegisteredService.name).where(RegisteredService.name.in_(names))))
+
+
+async def allowed_services(request, events):
+    names = {event.service_name for event in events}
+    if get_settings().auto_register_services or not names:
+        return names
+    return await asyncio.to_thread(registered, request.app.state.factory, names)
+
+
+@router.post("/incidents/events", dependencies=[Depends(webhook_auth)], status_code=202,
+             responses={200: {"description": "Committed with wait=true"}, 429: {"description": "Queue full"}})
+async def ingest(request: Request, event: EventInput | EventV2, wait: bool = False):
+    if event.service_name not in await allowed_services(request, [event]):
+        raise HTTPException(422, "Service is not registered")
+    try:
+        reply = request.app.state.ingest.submit((event, now()), wait)
+    except asyncio.QueueFull:
+        raise HTTPException(429, "Ingestion queue full", headers={"Retry-After": "1"}) from None
+    if reply is None:
+        return {"status": "accepted", "event_id": str(event.event_id)}
+    result = await reply
+    if result is None:
+        raise HTTPException(503, "Could not confirm event persistence")
+    return JSONResponse(result, status_code=200)
+
+
+event_adapter = TypeAdapter(EventInput | EventV2)
+
+
+@router.post("/incidents/events/batch", dependencies=[Depends(webhook_auth)], status_code=202)
+async def ingest_batch(request: Request, payload: list | dict = Body(...)):
+    items = payload.get("events") if isinstance(payload, dict) else payload
+    if not isinstance(items, list) or not 1 <= len(items) <= 500:
+        raise HTTPException(422, "Expected 1 to 500 events")
+    parsed = []
+    for item in items:
+        try:
+            if len(json.dumps(item, ensure_ascii=False, separators=(",", ":")).encode()) > 32768:
+                parsed.append(413)
+            else:
+                parsed.append(event_adapter.validate_python(item))
+        except ValueError:
+            parsed.append(422)
+    allowed = await allowed_services(request, (e for e in parsed if not isinstance(e, int)))
+    results = []
+    full = 0
+    for event in parsed:
+        if isinstance(event, int):
+            results.append({"status": event})
+            continue
+        status = 422
+        if event.service_name in allowed:
+            try:
+                request.app.state.ingest.submit((event, now()))
+                status = 202
+            except asyncio.QueueFull:
+                status = 429
+                full += 1
+        results.append({"event_id": str(event.event_id), "status": status})
+    return JSONResponse({"results": results}, status_code=429 if full == len(items) else 202,
+                        headers={"Retry-After": "1"} if full else {})
+
+
+def write_batch(factory, grouping, settings, batch):
+    # Use admission time for deduplication, even after an extended DB outage.
+    events = [event for event, _ in batch]
+    with factory.begin() as db:
+        if db.bind.dialect.name == "sqlite":
+            db.connection().exec_driver_sql("BEGIN IMMEDIATE")
+        names = {event.service_name for event in events}
+        known = set(db.scalars(select(RegisteredService.name).where(RegisteredService.name.in_(names))))
+        ids = [str(event.event_id) for event in events]
+        prior = dict(db.execute(select(IncidentEvent.event_id, IncidentEvent.incident_id)
+                                .where(IncidentEvent.event_id.in_(ids))).all())
+        active = {}
+        history = []
+        results = []
+        for (event, received), event_id in zip(batch, ids):
+            if event_id in prior:
+                row = db.get(Incident, prior[event_id])
+                results.append({"duplicate": True, "incident": incident_json(row)})
+                continue
+            name = event.service_name
+            if settings.auto_register_services and name not in known:
+                db.add(RegisteredService(name=name, display_name=name))
+                known.add(name)
+            row, record = store_event(db, grouping, settings, event, received, active)
+            prior[event_id] = row.id
+            history.append(record)
+            results.append({"duplicate": False, "incident": incident_json(row)})
+        db.add_all(history)
+    return results
+
+
+def store_event(db, grouping, settings, event, received, active):
     evidence = event.model_dump(mode="json")
     count = 1
     if isinstance(event, EventV2):
@@ -172,13 +258,14 @@ def ingest(request: Request, event: EventInput | EventV2, db: Session = Depends(
     # Queries and fragments are never part of the route evidence.
     if evidence["endpoint"]:
         evidence["endpoint"] = evidence["endpoint"].split("?", 1)[0].split("#", 1)[0]
-    if get_settings().grouping_mode == "legacy":
+    if settings.grouping_mode == "legacy":
         sig, template = signature(evidence), None
     else:
-        sig, template = request.app.state.grouping.group(evidence)
-    received = now()
-    cutoff = received - timedelta(seconds=max(1, get_settings().dedup_window_seconds))
-    row = db.scalar(select(Incident).where(Incident.error_signature == sig, Incident.status != "RESOLVED", Incident.last_received_at >= cutoff).order_by(Incident.updated_at.desc()).limit(1))
+        sig, template = grouping.group(evidence)
+    cutoff = received - timedelta(seconds=max(1, settings.dedup_window_seconds))
+    row = active.get(sig)
+    if row is None or row.last_received_at < cutoff:
+        row = db.scalar(select(Incident).where(Incident.error_signature == sig, Incident.status != "RESOLVED", Incident.last_received_at >= cutoff).order_by(Incident.updated_at.desc()).limit(1))
     source_time = event.timestamp.astimezone(timezone.utc).replace(tzinfo=None)
     critical = event.severity == "critical" or event.http_status in (503, 504)
     if row:
@@ -200,11 +287,10 @@ def ingest(request: Request, event: EventInput | EventV2, db: Session = Depends(
             first_seen=source_time, last_seen=source_time, created_at=received, updated_at=received, last_received_at=received)
         db.add(row)
         db.flush()
-    db.add(IncidentEvent(event_id=str(event.event_id), incident_id=row.id, timestamp=source_time,
+    active[sig] = row
+    return row, IncidentEvent(event_id=str(event.event_id), incident_id=row.id, timestamp=source_time,
         request_id=str(event.request_id) if event.request_id else None, error_type=evidence["error_type"], message=evidence["error_message"],
-        http_status=event.http_status, duration_ms=event.duration_ms, evidence=evidence))
-    db.commit()
-    return {"duplicate": False, "incident": incident_json(row)}
+        http_status=event.http_status, duration_ms=event.duration_ms, evidence=evidence)
 
 
 @router.get("/incidents/summary")

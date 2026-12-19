@@ -5,7 +5,8 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from app.database import initialize_database, seed_services
 from app.grouping import Grouping
-from app.incidents import router
+from app.incidents import router, write_batch
+from app.ingestion import IngestQueue
 from app.monitor import ServiceMonitor
 from app.security import BodyLimit
 from app.knowledge_store import KnowledgeStore
@@ -36,15 +37,18 @@ async def lifespan(app):
     directory = settings.template_state_path
     if not directory and engine.dialect.name == "sqlite" and database and database != ":memory:":
         directory = database + ".templates"
-    app.state.grouping = Grouping(directory)
+    grouping = Grouping(directory)
     app.state.knowledge = KnowledgeStore(settings)
     app.state.monitor = ServiceMonitor(settings, factory=factory)
     app.state.investigations = InvestigationManager(settings, factory, app.state.knowledge)
     app.state.investigations.start()
+    app.state.factory = factory
+    app.state.ingest = IngestQueue(settings, lambda batch: write_batch(factory, grouping, settings, batch))
     task = asyncio.create_task(app.state.monitor.run()) if settings.monitor_enabled else None
     try:
         yield
     finally:
+        await app.state.ingest.close()
         await app.state.investigations.stop()
         try:
             app.state.knowledge.close()
@@ -69,17 +73,21 @@ class HealthResponse(BaseModel):
     version: str
     environment: str
     database: str
+    ingest: dict[str, int | float]
 
 
 @app.get("/api/health", response_model=HealthResponse, tags=["Health"])
 def health():
+    queue = getattr(app.state, "ingest", None)
+    metrics = queue.metrics() if queue and not queue.closing else {}
     try:
         with engine.connect() as connection:
             connection.execute(text("SELECT 1"))
     except SQLAlchemyError:
         logger.exception("Database health check failed")
-        return JSONResponse(status_code=503, content={"detail": "Database unavailable"})
-    return HealthResponse(status="healthy", service=settings.app_name, version="0.1.0", environment=settings.environment, database="connected")
+        return JSONResponse(status_code=503, content={"detail": "Database unavailable", "ingest": metrics})
+    return HealthResponse(status="healthy", service=settings.app_name, version="0.1.0", environment=settings.environment, database="connected",
+                          ingest=metrics)
 
 
 @app.exception_handler(Exception)
