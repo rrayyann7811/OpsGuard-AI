@@ -121,7 +121,16 @@ Incident responses include nullable `template` and `recurrence_of`. The latter
 identifies the previous incident with this signature when a new incident is
 created after resolution or expiry. Existing rows get nulls on startup.
 
-Use a single backend worker. Keep the private, trusted `TEMPLATE_STATE_PATH`
-directory (default `<sqlite database>.templates`) with its database across
-restarts and restore both together. Each service has one snapshot. Losing the
-snapshots can cause cluster IDs to be reused. Never load untrusted snapshots.
+Template state is per process until it moves into the database. Use **one
+writer** per database and state directory. The lock only coordinates threads
+in that process. Set `TEMPLATE_STATE_PATH` to a private persistent directory.
+For file-backed SQLite it defaults to `<sqlite database>.templates`. For
+other database engines template mode refuses startup without an explicit path.
+In-memory SQLite without a path uses transient state.
+
+Each new service miner adds a random epoch to the signature. Its epoch and
+Drain3 snapshot are written together. A missing or empty snapshot at startup
+gets a fresh epoch so reused cluster numbers cannot match old incidents.
+Pre-epoch files retain the original signature format. Changes in message
+masking can still create new clusters. Keep snapshots and database backups
+together, restore them together and only load trusted snapshots.

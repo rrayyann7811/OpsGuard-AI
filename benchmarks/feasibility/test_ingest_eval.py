@@ -48,3 +48,26 @@ def test_v2_adapter_uses_system_and_omits_http(tmp_path):
     assert event["schema_version"] == "2" and event["service_name"] == "hdfs"
     assert event["severity"] == "critical" and event["timestamp"].startswith("2008-11-09")
     assert not {"endpoint", "http_status", "request_id", "duration_ms"} & event.keys()
+
+
+def test_heldout_splits_and_full_input(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(HERE.parents[1] / "backend"))
+    import heldout_eval
+
+    with pytest.raises(ValueError, match="16 Loghub"):
+        heldout_eval.evaluate(tmp_path)
+    for name in (*heldout_eval.loghub_events.SYSTEMS, *(f"Other{i}" for i in range(9))):
+        folder = tmp_path / name
+        folder.mkdir()
+        (folder / f"{name}_2k.log_structured.csv").touch()
+
+    def records(root, system):
+        for i in range(2000):
+            yield {"EventId": "one", "Content": f"worker {i}"}
+
+    monkeypatch.setattr(heldout_eval.loghub_events, "rows", records)
+    report = heldout_eval.evaluate(tmp_path)
+    assert len(report["systems"]) == 16
+    assert sum(row["split"] == "unseen" for row in report["systems"].values()) == 9
+    for split in ("tuned", "unseen"):
+        assert report["mean_accuracy"][split] == {"legacy": 0, "template": 1}

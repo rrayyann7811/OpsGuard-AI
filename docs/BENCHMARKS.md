@@ -81,3 +81,33 @@ backend="$(cd ../../backend && pwd)"
 "$backend/.venv/bin/python" ingest_eval.py --backend "$backend" --loghub data/loghub \
   --load-concurrency 1 --out results/local/v2-load.json
 ```
+
+## Grouping hardening
+
+After caching the inputs with the quick run, run from the repository root.
+
+```sh
+backend/.venv/bin/python benchmarks/feasibility/heldout_eval.py
+```
+
+The report in `benchmarks/feasibility/results/local/heldout_results.json`
+scores each 2,000-line system in file order with a fresh in-memory miner,
+the lowercased system as service, error type `log` and no endpoint. The means
+weight each system equally. The original seven systems are Android, Apache,
+BGL, Hadoop, HDFS, OpenStack and Zookeeper. The remaining nine are checks.
+The Drain3 similarity threshold stayed at 0.7. The reported Proxifier failure
+informed the host masking change, so this is a regression check rather than
+a blind evaluation.
+
+| Accuracy | Legacy | Template before | Template after |
+| --- | ---: | ---: | ---: |
+| Original seven, all lines | 0.305214 | 0.868929 | 0.866643 |
+| Other nine, all lines | 0.229000 | 0.759444 | 0.812778 |
+| Proxifier | 0.0010 | 0.0010 | 0.5035 |
+
+Proxifier produced 14 incidents after masking versus 410 before, for eight
+true templates. The seven-system all-line mean dipped by 0.002286. The
+separate error/warning replay retained 0.9930 accuracy, 118 incidents for
+123 templates and 3,573/3,573 accepted events. The offline grouping agreed
+with the server. This replay uses actual logger types and differs from the
+all-line evaluation.
