@@ -67,9 +67,18 @@ const tlds = new Set(
     " ",
   ),
 );
+const packageRoots = new Set(
+  "com org net io java javax kotlin android scala".split(" "),
+);
+
 function maskHost(value) {
   const [name, port] = value.split(":");
   const labels = name.split(".");
+  if (
+    packageRoots.has(labels[0].toLowerCase()) ||
+    (labels.length === 1 && name.toLowerCase() !== "localhost")
+  )
+    return value;
   const suffix = labels.at(-1).toLowerCase();
   if (!/[a-z]/i.test(name)) return value;
   if (!port) return labels.length > 1 && tlds.has(suffix) ? "<host>" : value;

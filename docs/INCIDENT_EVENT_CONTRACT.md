@@ -27,8 +27,10 @@ Each item has status 202 (queued), 422 (invalid or unregistered), 413
 (over 32 KiB compact JSON) or 429 (queue full). Inspect every result, even
 on HTTP 202. A full queue returns HTTP 429 for single requests or fully
 backpressured batches. Any 429 includes `Retry-After: 1` on the response.
-Retry only transient failures with unchanged IDs. A batch has a separate
-body limit of 500 times the per-item limit plus framing overhead. Malformed
+Retry only transient failures with unchanged IDs. The entire batch body, including
+JSON framing and whitespace, is limited to 2 MiB (2,097,152 bytes) by default.
+Set `INGEST_BATCH_MAX_BYTES` to change it. Larger requests return HTTP 413
+before any events are queued. Split them into smaller batches. Malformed
 envelopes fail with 422. Authentication applies to the entire request.
 
 | Setting | Default | Meaning |

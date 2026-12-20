@@ -23,11 +23,16 @@ HOST = (
 )
 
 
+PACKAGE_ROOTS = frozenset("com org net io java javax kotlin android scala".split())
+
+
 def mask_host(match):
     # A stack location can look like an internal hostname with a port.
     value = match.group()
     name, _, port = value.partition(":")
     labels = name.split(".")
+    if labels[0].casefold() in PACKAGE_ROOTS or (len(labels) == 1 and name.casefold() != "localhost"):
+        return value
     if port:
         if not 0 < int(port) <= 65535:
             return value

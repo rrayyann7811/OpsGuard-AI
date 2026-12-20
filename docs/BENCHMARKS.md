@@ -160,3 +160,18 @@ reported 534 admitted records, 472 waiting, zero written and zero dropped.
 After releasing the lock and draining the queue, SQLite held 851 event rows
 representing **10,000 / 10,000 occurrences**. The publisher and writer both
 reported zero drops. This exercises write contention with the process alive.
+
+## Batch recovery and hostname masking
+
+Compared merge commit `42df446` with the hardening changes using the same
+Loghub data and unchanged Drain3 thresholds.
+
+| Template grouping accuracy | Before | After |
+| --- | ---: | ---: |
+| Quick error/warning replay | 0.993000 | 0.993000 |
+| All lines, mean of 7 tuned systems | 0.866643 | 0.867857 |
+| All lines, mean of 9 unseen systems | 0.812778 | 0.812778 |
+
+Both quick runs accepted all 3,573 events and produced 118 incidents for
+123 true templates. Reproduce with `benchmarks/feasibility/run.sh --skip-load`
+and `backend/.venv/bin/python benchmarks/feasibility/heldout_eval.py`.

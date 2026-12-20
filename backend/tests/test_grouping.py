@@ -18,7 +18,7 @@ def event(message):
 
 
 @pytest.mark.parametrize("host", [
-    "t12.baidu.com:80", "proxy.cse.cuhk.edu.hk:5070", "node1:8080", "db.internal:123",
+    "t12.baidu.com:80", "proxy.cse.cuhk.edu.hk:5070", "www.google.com", "db.internal:123",
     "localhost:3001", "10.1.2.3:123", "[2001:db8::1]:443", "A-B.Example.CO.UK",
 ])
 def test_endpoint_mask(host):
@@ -101,3 +101,15 @@ def test_failed_snapshot_does_not_publish_a_transient_cluster(tmp_path):
             grouping.group(event("failed write"))
     result = grouping.group(event("failed write"))
     assert Grouping(tmp_path).group(event("failed write")) == result
+
+
+@pytest.mark.parametrize("word,number", [("status", 500), ("retry", 3), ("worker", 3)])
+def test_numeric_field(word, number):
+    assert mask(f"{word}:{number}") == f"{word}:<num>"
+
+
+@pytest.mark.parametrize("root", "com org net io java javax kotlin android scala".split())
+def test_package_root(root):
+    assert mask(f"{root}.google.common.io") == f"{root}.google.common.io"
+    assert mask(f"{root}.example.app") == f"{root}.example.app"
+    assert mask(f"{root}.example.app:42") == f"{root}.example.app:<num>"

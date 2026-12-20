@@ -15,6 +15,7 @@ class Settings(BaseSettings):
     incident_management_token: str = ""
     enable_incident_management: bool = False
     ingest_queue_size: int = Field(10000, ge=1)
+    ingest_batch_max_bytes: int = Field(2 * 1024 * 1024, ge=1)
     ingest_batch_size: int = Field(200, ge=1, le=10000)
     ingest_batch_max_wait_ms: int = Field(50, ge=0, le=60000)
     ingest_shutdown_timeout_seconds: float = Field(10, gt=0)
