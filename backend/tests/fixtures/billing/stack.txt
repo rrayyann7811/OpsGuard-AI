@@ -1,0 +1,6 @@
+Traceback (most recent call last):
+  File "venv/lib/python3.12/site-packages/starlette/routing.py", line 75, in app
+    response = await endpoint(request)
+  File "billing/invoice.py", line 24, in invoice_total
+    rate = TAX_RATES[region]
+KeyError: 'overseas'

@@ -118,9 +118,11 @@ configure monitoring or source access.
 The monitor refreshes the registry each tick and polls only configured URLs.
 `GET /api/services` includes display names, monitoring configuration status
 (`monitored`), health and incident totals. It omits source paths and URLs.
-Approved source roots must be repository-relative subdirectories under
-`services/`. A configured root also permits existing shared and fixture
-directories under the same safety checks. A null root permits no source files.
+A source root may be any approved subdirectory relative to `AGENT_PROJECT_ROOT`.
+The seeded demos at their original paths also share the demo fixture and
+shared-code directories. A null root permits no source files.
+See [investigation source evidence](ARCHITECTURE.md#investigation-source-evidence)
+for suffixes, stack handling and path restrictions.
 The stateless hosted API uses the seed names, while the offline public demo
 derives services from its synthetic records.
 

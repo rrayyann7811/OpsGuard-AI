@@ -4,7 +4,7 @@ from pathlib import Path
 from sqlalchemy import select
 from app.models import Incident, IncidentEvent, Service, now
 from app.investigation_models import Investigation, InvestigationEvent, ACTIVE, TERMINAL
-from app.service_catalog import source_roots
+from app.service_catalog import source_roots, source_suffixes
 from app.agent_evidence import RepositoryReader, sanitize
 from app.agent_reports import validate_analysis
 from app.execution_backends import create_adapter, backend_name
@@ -126,6 +126,7 @@ class InvestigationManager:
 
     async def run_one(self,id):
         token = None
+        suffix_token = source_suffixes.set(self.settings.agent_source_suffixes)
         evidence=[];limitations=[]
         def add(item):
             if len(evidence)>=70: return
@@ -235,6 +236,7 @@ class InvestigationManager:
             self.finish_failure(id,'FAILED',code,'Evidence collection, agent execution or report validation failed. No report was accepted.',evidence)
 
         finally:
+            source_suffixes.reset(suffix_token)
             if token is not None:
                 source_roots.reset(token)
 

@@ -2,11 +2,10 @@
 import hashlib
 import json
 import re
-from pathlib import PurePosixPath
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 from app.agent_evidence import sanitize
-from app.service_catalog import source_roots, approved_roots
+from app.service_catalog import source_roots, checked_source
 
 
 def encoded(value):
@@ -43,15 +42,10 @@ class Evidence(BaseModel):
 
 
 def source_path(value, service):
-    path = PurePosixPath(value)
     try:
-        roots = tuple(root.as_posix() + "/" for root in approved_roots(service))
+        checked_source(value, service)
     except ValueError as exc:
-        raise ExportError("Unauthorized service root") from exc
-    if (str(path) != value or path.is_absolute() or '..' in path.parts or '\\' in value
-            or any(p.startswith('.') or p in ('node_modules', '__pycache__') for p in path.parts)
-            or path.suffix not in ('.js', '.mjs', '.cjs', '.ts') or not value.startswith(roots)):
-        raise ExportError('Unauthorized source path')
+        raise ExportError("Unauthorized source path") from exc
 
 
 def clean_text(value):
@@ -112,7 +106,13 @@ class EvidenceExportBuilder:
                 if item.operation is None or (item.operation in ('show','diff','log') and item.commit_sha is None):
                     raise ExportError('Git provenance missing')
                 if item.path: source_path(item.path, service)
-                # Scope every path mentioned by diff/show/blame; never export hidden/env files.
+                # Git prefixes diff paths with a/ and b/, even for custom registry roots.
+                for left, right in re.findall(r"^diff --git a/(.+) b/(.+)$", item.content, re.M):
+                    source_path(left, service)
+                    source_path(right, service)
+                for path in re.findall(r"^(?:--- a/|\+\+\+ b/|filename )(.+)$", item.content, re.M):
+                    source_path(path, service)
+                # Also check incidental mentions of the original services tree.
                 for path in re.findall(r'(?:services/)[^\s"\']+', item.content):
                     source_path(path.rstrip(':,;)'), service)
             if item.kind == 'historical' and (not item.historical_id or item.similarity_score is None or not item.source_ref):

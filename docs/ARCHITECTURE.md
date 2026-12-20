@@ -25,6 +25,51 @@ New investigation/event tables are additive; existing incident tables and Qdrant
 
 See [agent architecture](AGENT_ARCHITECTURE.md), [workflow/API/configuration](INVESTIGATION_WORKFLOW.md), and [evaluation limitations](AGENT_EVALUATION.md). Source/Git tool events and report provenance checks support inspection, but do not prove semantic correctness or causal reproduction. Existing incident monitoring and Phase 4 historical retrieval remain functional.
 
+## Investigation source evidence
+
+At the start of each investigation the worker snapshots the affected
+service's `services.source_root` and the backend's `AGENT_SOURCE_SUFFIXES`.
+A source root is a project-relative directory such as `apps/billing` or
+`src` inside `AGENT_PROJECT_ROOT`. A project can omit the `services/`
+directory entirely. A missing or null registration grants no source access.
+Only the three seeded demo services at their original paths additionally
+share `services/shared` and `services/fixtures`. Incident events cannot
+configure a root.
+
+The suffix setting is a JSON array. An override replaces the full list.
+For example, `AGENT_SOURCE_SUFFIXES='[".py",".go"]'` limits collection to
+Python and Go. The defaults and accepted frame formats are below.
+
+| Source | Default suffixes | Example frame |
+| --- | --- | --- |
+| JavaScript and TypeScript | `.js`, `.mjs`, `.cjs`, `.ts` | `at handle (src/app.ts:31:8)` |
+| Python | `.py` | `File "billing/invoice.py", line 24, in invoice_total` |
+| Java and Kotlin | `.java`, `.kt` | `at com.example.Stock.reserve(Stock.java:23)` |
+| Go | `.go` | `internal/proxy/router.go:23 +0xf4` |
+| Ruby | `.rb` | `from ledger.rb:31:in 'post'` |
+| .NET C# | `.cs` | `at Billing.Ledger.Post() in src/Ledger.cs:line 31` |
+
+Stack frames only help select files discovered under approved roots.
+The reader matches trailing path components and uses the JVM package to
+resolve duplicate filenames. Ambiguous matches and invalid line numbers
+do not select a frame window. Standard library frames such as `java.base`,
+Python library paths and Go runtime frames are skipped. Dependency and
+cache directories including `site-packages`, `node_modules`, `vendor`,
+`GOROOT` and `__pycache__` are excluded from discovery.
+
+Source paths must be relative. Absolute paths, parent traversal, hidden
+components, symbolic links at any level and paths resolving outside the
+project are rejected. Reads walk directory descriptors with `O_NOFOLLOW`,
+check the opened file is regular and enforce a 64 KiB maximum. Git uses
+explicit, literal approved file paths and the existing bounded read-only
+commands. It rejects inherited parent repositories and Git indirection.
+
+The worker reads up to 20 files. Frame windows take priority over file
+starts and error-text matches. Each window includes up to 12 lines before
+and 18 after the cited line. The collector returns up to seven windows per
+file and 30 total. Each excerpt carries its project-relative path, actual
+one-based line range, sanitized content and SHA-256 of the original file.
+
 ---
 
 Earlier phase architecture below is historical; statements that Phase 5 is planned describe those earlier checkpoints.
