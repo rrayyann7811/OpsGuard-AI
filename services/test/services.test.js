@@ -181,6 +181,7 @@ test("malformed/large bodies and unknown paths never leak input", async (t) => {
 test("publisher rejects, times out and bounds concurrency without crashing", async () => {
   let failures = 0;
   const broken = createPublisher({
+    aggregateMs: 0,
     transport: async () => {
       throw new Error("secret");
     },
@@ -189,6 +190,7 @@ test("publisher rejects, times out and bounds concurrency without crashing", asy
   assert.equal(await broken({}), false);
   assert.equal(failures, 1);
   const blocked = createPublisher({
+    aggregateMs: 0,
     transport: (_event, { signal }) =>
       new Promise((_, reject) =>
         signal.addEventListener("abort", () => reject(new Error("aborted"))),
@@ -321,6 +323,7 @@ test("default adapter publishes schema-conforming events to stdout", async (t) =
 test("uncooperative transports remain bounded after timeout", async () => {
   let calls = 0;
   const publish = createPublisher({
+    aggregateMs: 0,
     transport: () => {
       calls++;
       return new Promise(() => {});

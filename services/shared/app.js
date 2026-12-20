@@ -1,7 +1,12 @@
 import express from "express";
 import { randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
-import { createPublisher, incidentEvent, httpTransport } from "./events.js";
+import {
+  createLocalPublisher,
+  createPublisher,
+  incidentEvent,
+  httpTransport,
+} from "./events.js";
 
 export class ServiceError extends Error {
   constructor(status, type, message) {
@@ -78,27 +83,33 @@ export function createApp(
         token: env.INCIDENT_WEBHOOK_TOKEN,
       })
     : null;
-  const sendEvent = createPublisher({
-    timeoutMs: 2000,
-    transport: async (event, options) => {
-      await publisher(event, options);
-      if (remote) await remote(event, options);
-    },
-    onFailure: () =>
-      log({
-        timestamp: new Date().toISOString(),
-        service_name: service,
-        level: "error",
-        request_id: null,
-        method: null,
-        path: null,
-        status_code: null,
-        duration_ms: null,
-        error_type: "PublicationFailure",
-        error_message: "Incident publication failed",
-        stack_trace: null,
-      }),
-  });
+  const onFailure = () =>
+    log({
+      timestamp: new Date().toISOString(),
+      service_name: service,
+      level: "error",
+      request_id: null,
+      method: null,
+      path: null,
+      status_code: null,
+      duration_ms: null,
+      error_type: "PublicationFailure",
+      error_message: "Incident publication failed",
+      stack_trace: null,
+    });
+  const local = createLocalPublisher({ transport: publisher, onFailure });
+  const queue = remote
+    ? createPublisher({
+        transport: remote,
+        onFailure,
+        aggregateMs: Number(env.AGGREGATE_MS ?? 1000),
+      })
+    : null;
+  app.locals.publisher = queue;
+  function sendEvent(event) {
+    void local(event);
+    if (queue) void queue(event);
+  }
   app.use((req, res, next) => {
     req.id = randomUUID(); // Do not trust or log caller-controlled identifiers.
     res.set("X-Request-ID", req.id);
@@ -140,7 +151,10 @@ export function createApp(
   });
   app.use(express.json({ limit: "16kb", strict: true }));
   app.get("/health", (_req, res) =>
-    res.json({ success: true, data: { service, status: "healthy" } }),
+    res.json({
+      success: true,
+      data: { service, status: "healthy", publisher: queue?.counters },
+    }),
   );
   const ok = (res, data, status = 200) =>
     res.status(status).json({ success: true, data });

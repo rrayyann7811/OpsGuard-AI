@@ -27,7 +27,7 @@ def test_database_unavailable():
     with patch("app.main.engine.connect", side_effect=OperationalError("SELECT 1", {}, Exception("unavailable"))):
         response = client.get("/api/health")
     assert response.status_code == 503
-    assert response.json() == {"detail": "Database unavailable"}
+    assert response.json() == {"detail": "Database unavailable", "ingest": {}}
 
 
 def test_unknown_route():

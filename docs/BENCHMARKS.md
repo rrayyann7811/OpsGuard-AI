@@ -111,3 +111,52 @@ separate error/warning replay retained 0.9930 accuracy, 118 incidents for
 123 templates and 3,573/3,573 accepted events. The offline grouping agreed
 with the server. This replay uses actual logger types and differs from the
 all-line evaluation.
+
+## Queued ingestion and counted publishing
+
+Compared against commit `81823bb` on the same machine with the same Loghub
+inputs. Each run used three service identities, a disposable SQLite database
+and 20 seconds of open-loop traffic. The original simulator specified an
+integer rate per service, so the closest baseline to 1,000 was 999/s.
+The updated runner takes the total offered rate and drives the actual Node
+publisher. It waits for the writer before reading the database.
+
+| Publisher | Offered errors/s | Emitted | Stored occurrences | Stored % | Stored event rows | HTTP 202 p99 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Original | 300 | 6,000 | 2,065 | 34.42% | 2,065 | N/A |
+| Queued | 300 | 6,000 | 6,000 | 100% | 659 | 47.79 ms |
+| Original | 999 | 19,980 | 528 | 2.64% | 528 | N/A |
+| Queued | 1,000 | 20,000 | 20,000 | 100% | 1,665 | 41.54 ms |
+
+The original endpoint acknowledged commits with HTTP 200 and stored one row
+per event. The new metric sums `incidents.occurrence_count`. Each new run
+recorded 60 HTTP 202 responses. Nearest-rank p99 for 60 requests is the
+maximum. It measures fetch start to receipt of response headers, excluding
+the one-second publisher window and subsequent database commits. Both
+runs ended with zero publisher drops and zero writer drops. These are
+healthy-server burst tests, not a guarantee against process crashes.
+
+The separate unaggregated quick replay retained **0.9930** grouping accuracy
+before and after, 118 incidents for 123 labels, 3,573 accepted events and
+agreement with offline grouping. The all-line means were unchanged at
+0.866643 for the original seven and 0.812778 for the other nine systems.
+
+To reproduce after the [benchmark setup](../benchmarks/feasibility/README.md),
+run from the repository root.
+
+```sh
+benchmarks/feasibility/run.sh --skip-load
+backend/.venv/bin/python benchmarks/feasibility/storm_eval.py \
+  --backend backend --loghub benchmarks/feasibility/data/loghub \
+  --rates 300,1000 --seconds 20 --out benchmarks/feasibility/results/local/storm_results.json
+```
+
+### Temporary database outage
+
+An additional 10-second replay offered 1,000 errors/s while a second SQLite
+connection held `BEGIN IMMEDIATE` for the first seven seconds. This exceeded
+the five-second SQLite busy timeout. Immediately before rollback, health
+reported 534 admitted records, 472 waiting, zero written and zero dropped.
+After releasing the lock and draining the queue, SQLite held 851 event rows
+representing **10,000 / 10,000 occurrences**. The publisher and writer both
+reported zero drops. This exercises write contention with the process alive.

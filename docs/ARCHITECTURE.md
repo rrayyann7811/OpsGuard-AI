@@ -1,3 +1,12 @@
+# Queued incident ingestion
+
+The [current ingestion contract](INCIDENT_EVENT_CONTRACT.md) supersedes the
+earlier synchronous publishing and API descriptions below. The Node publisher
+sends counted v2 batches. FastAPI validates single events or batches, queues
+them and returns 202. A single writer owns Drain3 and commits batches to
+SQLite with WAL. Clients requiring commit confirmation use a single POST
+with `?wait=true`. The queue and aggregation windows are process-local.
+
 # Current architecture — Phase 5 read-only investigation orchestration
 
 ```text

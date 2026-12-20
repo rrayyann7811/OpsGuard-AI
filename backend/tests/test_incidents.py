@@ -42,7 +42,7 @@ def api(tmp_path):
 
 
 def post(client, payload=None):
-    response = client.post("/api/incidents/events", headers=HEADERS, json=payload or event())
+    response = client.post("/api/incidents/events?wait=true", headers=HEADERS, json=payload or event())
     assert response.status_code == 200, response.text
     return response.json()
 
@@ -155,7 +155,7 @@ def test_concurrent_duplicate_delivery(api):
     client, _, _ = api
     payload = event()
     with ThreadPoolExecutor(max_workers=4) as pool:
-        responses = list(pool.map(lambda _: client.post('/api/incidents/events', headers=HEADERS, json=payload), range(4)))
+        responses = list(pool.map(lambda _: client.post('/api/incidents/events?wait=true', headers=HEADERS, json=payload), range(4)))
     assert all(response.status_code == 200 for response in responses)
     assert sum(not response.json()["duplicate"] for response in responses) == 1
     assert client.get('/api/incidents').json()["items"][0]["occurrence_count"] == 1
@@ -408,3 +408,97 @@ def test_registered_source_scope(tmp_path):
                 source_path("services/custom/test.js", service)
     finally:
         source_roots.reset(token)
+
+
+def test_queue_acceptance_and_duplicate_in_one_transaction(api):
+    client, factory, _ = api
+    payload = log_event(count=3)
+    second = log_event(level="FATAL", count=5)
+    response = client.post("/api/incidents/events/batch", headers=HEADERS, json=[
+        payload, payload, {"bad": "private"}, second,
+    ])
+    assert response.status_code == 202
+    assert [r["status"] for r in response.json()["results"]] == [202, 202, 422, 202]
+    assert "private" not in response.text
+    acknowledged = client.post("/api/incidents/events", headers=HEADERS, json=second)
+    assert acknowledged.status_code == 202
+    assert acknowledged.json() == {"status": "accepted", "event_id": second["event_id"]}
+    barrier = post(client, second)
+    assert barrier["duplicate"] and barrier["incident"]["occurrence_count"] == 8
+    assert barrier["incident"]["severity"] == "critical"
+    with factory() as db:
+        assert len(db.scalars(select(IncidentEvent)).all()) == 2
+    metrics = client.get("/api/health").json()["ingest"]
+    assert metrics["queue_depth"] == metrics["dropped"] == 0
+    assert metrics["accepted"] == 5 and metrics["written"] == 2
+    assert metrics["duplicates"] == 3 and metrics["last_batch_ms"] > 0
+
+
+def test_batch_limits_and_registration(api):
+    client, _, settings = api
+    url = "/api/incidents/events/batch"
+    assert client.post(url, json=[event()]).status_code == 401
+    for payload in ([], [event()] * 501, {"events": "bad"}):
+        assert client.post(url, headers=HEADERS, json=payload).status_code == 422
+    settings.auto_register_services = False
+    response = client.post(url, headers=HEADERS, json={"events": [
+        event(), log_event(), {"x": "x" * 33000},
+    ]})
+    assert [r["status"] for r in response.json()["results"]] == [202, 422, 413]
+    payload = event()
+    response = client.post(url, headers=HEADERS, json=[payload] * 500)
+    assert response.status_code == 202 and len(response.json()["results"]) == 500
+    assert post(client, payload)["duplicate"]
+
+
+def test_backpressure_and_partial_batch(api):
+    client, _, _ = api
+    with patch.object(app.state.ingest.queue, "full", return_value=True):
+        for path, data in [("", event()), ("/batch", [event()])]:
+            response = client.post("/api/incidents/events" + path, headers=HEADERS, json=data)
+            assert response.status_code == 429 and response.headers["retry-after"] == "1"
+    assert client.get("/api/health").json()["ingest"]["dropped"] == 2
+
+
+def test_admission_times_bound_grouping_and_one_commit(api):
+    from sqlalchemy import event as sql_event
+    from app.grouping import Grouping
+    from app.incidents import write_batch
+    _, factory, settings = api
+    commits = []
+    engine = factory.kw["bind"]
+    sql_event.listen(engine, "commit", lambda _: commits.append(True))
+    start = now()
+    events = [(EventInput.model_validate(event()), start + timedelta(seconds=t))
+              for t in [0, 10, 10 + settings.dedup_window_seconds + 1]]
+    results = write_batch(factory, Grouping(), settings, events)
+    assert len(commits) == 1
+    assert results[1]["incident"]["occurrence_count"] == 2
+    assert results[2]["incident"]["recurrence_of"] == results[0]["incident"]["id"]
+
+
+def test_batch_partial_backpressure(api):
+    client, _, _ = api
+    ingest = app.state.ingest
+    original = ingest.submit
+
+    def limited(item):
+        if item[0].error_type == "Busy":
+            raise asyncio.QueueFull
+        return original(item)
+
+    with patch.object(ingest, "submit", side_effect=limited):
+        response = client.post("/api/incidents/events/batch", headers=HEADERS,
+                               json=[event(), {**event(), "error_type": "Busy"}])
+    assert response.status_code == 202 and response.headers["retry-after"] == "1"
+    assert [item["status"] for item in response.json()["results"]] == [202, 429]
+
+
+def test_duplicate_delivery_does_not_register_another_service(api):
+    client, _, _ = api
+    first = log_event()
+    second = {**first, "service_name": "discarded"}
+    response = client.post("/api/incidents/events/batch", headers=HEADERS, json=[first, second])
+    assert response.status_code == 202
+    assert post(client, second)["duplicate"]
+    assert "discarded" not in {item["service_name"] for item in client.get("/api/services").json()["items"]}

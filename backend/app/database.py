@@ -1,9 +1,17 @@
 from sqlalchemy import create_engine, event
+from sqlalchemy.engine import make_url
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
+from sqlalchemy.pool import StaticPool
 from app.config import get_settings
 
 settings = get_settings()
-engine = create_engine(settings.database_url, connect_args={"check_same_thread": False} if settings.database_url.startswith("sqlite") else {})
+
+url = make_url(settings.database_url)
+sqlite = url.get_backend_name() == "sqlite"
+pool_options = {"poolclass": StaticPool} if sqlite and url.database in (None, "", ":memory:") else {
+    "pool_size": settings.pool_size, "max_overflow": settings.max_overflow,
+}
+engine = create_engine(url, connect_args={"check_same_thread": False} if sqlite else {}, **pool_options)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
 
 
@@ -16,11 +24,13 @@ def get_db():
         yield session
 
 
-if settings.database_url.startswith("sqlite"):
+if sqlite:
     @event.listens_for(engine, "connect")
     def sqlite_options(connection, _record):
         connection.execute("PRAGMA foreign_keys=ON")
         connection.execute("PRAGMA busy_timeout=5000")
+        connection.execute("PRAGMA journal_mode=WAL")
+        connection.execute("PRAGMA synchronous=NORMAL")
 
 
 def initialize_database(bind):

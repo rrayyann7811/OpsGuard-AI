@@ -5,6 +5,59 @@ selects v1. Send the string `"2"` for [v2](../services/incident-event.v2.schema.
 Both versions use the same authentication, 32 KiB body limit, deduplication
 and event ID retry rules.
 
+## Admission and persistence
+
+Both versions accept the same bearer token. A successful single POST returns
+HTTP 202 and `{"status":"accepted","event_id":"<uuid>"}` once validated and
+queued. Use `POST /api/incidents/events?wait=true` for the original HTTP 200
+`{"duplicate":false,"incident":{...}}` response after commit. A retry of a
+committed ID has `duplicate: true` and leaves the occurrence count unchanged.
+If a waiting request loses its connection or returns 503, retry the same ID.
+
+`POST /api/incidents/events/batch` accepts a JSON array of 1–500 events or an
+object containing that array under `events`. V1 and v2 can be mixed. The
+response preserves input order. For example, a valid event followed by an
+invalid one returns HTTP 202 with these results.
+
+```json
+{"results":[{"event_id":"f4ddabe6-7879-4c65-b6ba-e922ef41dbfd","status":202},{"status":422}]}
+```
+
+Each item has status 202 (queued), 422 (invalid or unregistered), 413
+(over 32 KiB compact JSON) or 429 (queue full). Inspect every result, even
+on HTTP 202. A full queue returns HTTP 429 for single requests or fully
+backpressured batches. Any 429 includes `Retry-After: 1` on the response.
+Retry only transient failures with unchanged IDs. A batch has a separate
+body limit of 500 times the per-item limit plus framing overhead. Malformed
+envelopes fail with 422. Authentication applies to the entire request.
+
+| Setting | Default | Meaning |
+| --- | ---: | --- |
+| INGEST_QUEUE_SIZE | 10000 | Waiting event envelopes per backend process |
+| INGEST_BATCH_SIZE | 200 | Maximum envelopes per database transaction |
+| INGEST_BATCH_MAX_WAIT_MS | 50 | Collection window measured from the first queued item |
+| INGEST_SHUTDOWN_TIMEOUT_SECONDS | 10 | Grace period for draining the writer |
+| POOL_SIZE | 5 | Persistent SQLAlchemy connections |
+| MAX_OVERFLOW | 10 | Additional temporary connections |
+
+One writer owns grouping and database writes. It preserves arrival order,
+uses admission time for the deduplication window and retries temporary
+database failures with bounded backoff. SQLite uses WAL and synchronous
+NORMAL. Run one application worker per database and template directory.
+
+`GET /api/health` includes an `ingest` object. `queue_depth` excludes a batch
+already being processed. Process-lifetime counters track admitted envelopes
+(`accepted`), committed unique records (`written`), duplicate deliveries
+(`duplicates`) and rejected, dropped or unconfirmed envelopes (`dropped`).
+`last_batch_ms` measures the last successful batch write, including retries.
+These are envelope counts. Sum incident occurrence counts for original errors.
+
+HTTP 202 acknowledges an in-memory queue. It does not guarantee durable
+storage. An abrupt process loss can lose queued events. The writer logs
+failed batches and reports unconfirmed writes if the shutdown grace period
+expires. A database operation already in progress may still commit. Retain
+producer IDs for safe retries.
+
 ## V2 events
 
 ```json
@@ -97,7 +150,26 @@ Incident severity maps warning → medium, error → high, with 503/504 → crit
 
 `createApp(service, { publish })` retains the Phase 2 injection point and stdout event adapter. Setting INCIDENT_INGESTION_URL enables an additional HTTP transport; INCIDENT_WEBHOOK_TOKEN is required. Without a URL, services still generate local JSON event logs. A safe PublicationFailure log indicates unsuccessful remote delivery.
 
-The existing createPublisher bound is reused: at most 16 pending operations, a two-second service-level publication deadline, no durable queue. Each HTTP operation has at most three attempts, a 500ms per-attempt timeout, and 50/100ms bounded backoff. Retries apply to network errors, 429 and 5xx. Other 4xx responses stop immediately. Redirects are rejected to avoid forwarding credentials. Each retry uses the same event_id and body. Timeout/transport errors never change the original service response or crash the process. An uncooperative transport retains its slot until it settles. Saturation drops new events; delivery is best effort, with no recovery of events lost during prolonged outages or process termination.
+Local logging and injected callbacks still receive individual v1 events.
+The optional HTTP publisher appends `/batch` to the configured events URL.
+Within each fixed `AGGREGATE_MS` window (default 1000, zero for immediate
+delivery), it groups by service, error type, masked message and endpoint.
+It sends a v2 representative with the first event ID and request evidence,
+sums `count` and retains critical severity. A batch flushes early at 500 groups
+or before a count would exceed 1,000,000. Only the representative request
+appears in remote history. The service flushes outstanding groups on shutdown.
+
+At most 16 batches are in flight by default. Each has a five-second overall
+deadline including collection, up to four 500 ms HTTP attempts, and full
+jitter from zero to the smaller of two seconds and 100 ms doubled per retry.
+Network failures, 429 and 5xx can retry. The publisher respects Retry-After
+and never follows redirects. Lost receipts can lead to repeat delivery of
+the same IDs. Expiry or saturation can lose events. There is no disk spool.
+
+When the HTTP publisher is configured, service `GET /health` reports
+`data.publisher` counters. `sent` counts acknowledged occurrences, `dropped`
+counts unconfirmed or rejected occurrences, and `aggregated` counts occurrences
+folded into another message. The latter overlaps the first two counters.
 
 For direct macOS processes use `http://127.0.0.1:8000/api/incidents/events`. For Docker Desktop against FastAPI on the Mac, configure `http://host.docker.internal:8000/api/incidents/events` and ensure the host API bind/firewall permits the container route. For a backend on a Compose network, configure its actual DNS name. There is no hardcoded container hostname and no backend container is added in this phase.
 

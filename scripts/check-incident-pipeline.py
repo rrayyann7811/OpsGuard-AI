@@ -9,7 +9,7 @@ import sqlite3
 import subprocess
 import tempfile
 import time
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
 PYTHON = ROOT / "backend/.venv/bin/python"
@@ -102,6 +102,26 @@ def main():
                 assert connection.execute("select count(*) from incidents").fetchone()[0] == 1
                 assert connection.execute("select occurrence_count from incidents").fetchone()[0] == 2
                 assert connection.execute("select count(*) from incident_events").fetchone()[0] == 2
+            with urlopen(api + "/api/health") as response:
+                stats = json.load(response)["ingest"]
+                assert stats["written"] == stats["accepted"] == 2 and stats["dropped"] == 0
+            with urlopen(api + "/api/incidents") as response:
+                incident_id = json.load(response)["items"][0]["id"]
+            with urlopen(f"{api}/api/incidents/{incident_id}/events") as response:
+                stored = json.load(response)["items"][0]
+                assert stored["schema_version"] == "2" and stored["count"] == 1
+                del stored["id"], stored["incident_id"]
+            # Retry the persisted ID via both acknowledgment modes.
+            for query, status in (("", 202), ("?wait=true", 200)):
+                request = Request(api + "/api/incidents/events" + query, data=json.dumps(stored).encode(),
+                                  headers={"Content-Type": "application/json", "Authorization": "Bearer " + token})
+                with urlopen(request) as response:
+                    assert response.status == status
+                    receipt = json.load(response)
+                    if status == 202:
+                        assert receipt == {"status": "accepted", "event_id": stored["event_id"]}
+                    else:
+                        assert receipt["duplicate"] and receipt["incident"]["occurrence_count"] == 2
             server.terminate(); server.wait(timeout=10)
             server = backend()
             with urlopen(api+"/api/incidents") as response:
