@@ -9,11 +9,12 @@ from time import perf_counter
 from app.config import get_settings
 from app.knowledge_documents import load_dataset
 from app.knowledge_store import KnowledgeStore
+from app.knowledge_import import read_import
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def evaluate(store, queries, min_score=.3):
+def evaluate(store, queries, min_score=None):
     report = {"min_score":min_score, "query_count":len(queries), "methods":{}, "queries":queries}
     # Warm model outside measured per-query latency; CLI reports cold initialization separately.
     cold = perf_counter()
@@ -48,17 +49,36 @@ def evaluate(store, queries, min_score=.3):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("command", choices=["index", "evaluate", "status"])
+    parser.add_argument("command", choices=["index", "evaluate", "status", "import-markdown", "import-list"])
+    parser.add_argument("path", nargs="?", type=Path)
+    parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--dataset", type=Path, default=ROOT/"knowledge/data/incidents.json")
     parser.add_argument("--queries", type=Path, default=ROOT/"evaluation/retrieval_queries.json")
     parser.add_argument("--output", type=Path, default=ROOT/"evaluation/retrieval_results.json")
     args = parser.parse_args()
     settings = get_settings()
-    if args.command == "index" and settings.environment != "development":
+    importing = args.command.startswith("import-")
+    if importing:
+        if not args.path or not args.path.exists() or (args.command == "import-list" and not args.path.is_file()):
+            parser.error("Provide a readable input path")
+        try:
+            docs, report = read_import(args.path, args.command, settings.knowledge_max_documents)
+        except (ValueError, OSError):
+            parser.error("Input unreadable or document limit exceeded")
+        print(json.dumps(report))
+        if report["invalid"] or not docs:
+            raise SystemExit(1)
+        if args.dry_run:
+            return
+    elif args.path or args.dry_run:
+        parser.error("Path and --dry-run require an import command")
+    if (importing or args.command == "index") and settings.environment != "development":
         parser.error("Index mutation is restricted to the local development CLI")
     store = KnowledgeStore(settings)
     try:
-        if args.command == "index":
+        if importing:
+            result = store.index(docs)
+        elif args.command == "index":
             # Entire source is validated before touching Qdrant.
             result = store.index(load_dataset(args.dataset))
         elif args.command == "evaluate":

@@ -14,7 +14,7 @@ class LocalEmbedder:
 
     @property
     def model_key(self):
-        return f"{self.settings.embedding_model}@{self.settings.embedding_revision}:{self.settings.embedding_dimension}:text-v1"
+        return f"{self.settings.embedding_model}@{self.settings.embedding_revision}:{self.settings.embedding_dimension}:text-v2"
 
     def load(self):
         with self.lock:

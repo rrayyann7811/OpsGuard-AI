@@ -231,3 +231,51 @@ assert len(lines) == 32000
 print(sum("<card:" in redact(line, key=b"audit") for line in lines))
 PY
 ```
+
+## Public postmortem retrieval
+
+All **240/240** danluu/post-mortems entries validated and were indexed in
+each run, up from **0/240** under the synthetic-only schema. The previous
+keyword baseline scored 0.326 macro precision@3 without a cutoff across
+all 102 labelled queries (0.011 at 0.25). The new results use only the
+51 held-out queries and independently calibrated cutoffs, so the old number
+is historical context. Random selection averages 0.081 under both protocols.
+
+| Held-out category | Queries | Random | TF-IDF | MiniLM | Hybrid |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Config | 29 | 0.243 | 0.471 | 0.391 | 0.345 |
+| Conflict | 6 | 0.042 | 0.000 | 0.000 | 0.000 |
+| Database | 6 | 0.046 | 0.278 | 0.389 | 0.500 |
+| Hardware | 7 | 0.059 | 0.190 | 0.381 | 0.333 |
+| Time | 3 | 0.017 | 0.222 | 0.222 | 0.222 |
+| **Macro precision@3** | **51** | **0.081** | **0.232** | **0.277** | **0.280** |
+
+All three modes used KnowledgeStore and in-memory Qdrant. Each query is
+a postmortem summary. The index includes all 138 uncategorised distractors.
+Search excludes the query document, including all its chunks. Category and
+URL fields are excluded from retrieval text. Random precision is the number
+of other documents in that category divided by 239. Missing ranks count as
+misses. Category labels are a proxy for relevance. All methods missed every
+conflict query, and the time estimate rests on just three examples.
+
+Sort the 102 categorised entries by category and stable URL-derived ID,
+then alternate between calibration and test. The same 51 calibration
+queries selected the cutoffs for TF-IDF cosine (0.035203), MiniLM cosine
+(0.271014) and MiniLM + BM25 reciprocal rank fusion (0.027271).
+The calibration objective maximizes mean precision@3 plus mean recall@3,
+breaking ties in favor of the largest cutoff. Evaluation uses full precision.
+Only queries are split. All documents are available to the unsupervised
+indexers. The thresholds are specific to this corpus.
+
+Install the RAG and feasibility requirements, cache the list with the quick
+benchmark, then run from the repository root. The first MiniLM run can
+download the pinned weights from Hugging Face. These measurements used
+the cached revision `c9745ed1d9f207416be6d2e6f8de32d1f16199bf`.
+
+```sh
+for mode in tfidf minilm hybrid; do
+  backend/.venv/bin/python benchmarks/feasibility/postmortem_eval.py \
+    --backend backend --readme benchmarks/feasibility/data/post-mortems.md \
+    --embedder "$mode" --out "benchmarks/feasibility/results/local/pm-$mode.json"
+done
+```

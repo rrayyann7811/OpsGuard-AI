@@ -10,7 +10,7 @@ const historical = {
   title: 'Fee subtraction introduced payment total regression',
   service_name: 'payment-service',
   severity: 'high',
-  synthetic: true,
+  source: 'synthetic',
   root_cause: 'A revision subtracted the fee instead of adding it.',
   resolution: 'Restore integer-cent fee addition.',
   symptoms: 'Totals below base amount.',
@@ -53,7 +53,7 @@ function api() {
         };
       else if (url.endsWith('/services')) data = { items: [historical] };
       else if (options?.method === 'POST')
-        data = { items: [match], total: 1, duration_ms: 8.2, ranking: 'semantic' };
+        data = { items: [match], total: 1, duration_ms: 8.2, ranking: 'hybrid' };
       else if (url.includes('/incidents?'))
         data = { items: [historical], total: 1, page: 1, page_size: 6 };
       else data = { incident: historical };
@@ -141,7 +141,7 @@ it('submits service-filtered search and displays actual returned cosine scores',
   expect(JSON.parse(request.options!.body as string)).toMatchObject({
     query: 'fee regression',
     service: 'payment-service',
-    ranking: 'semantic',
+    ranking: 'hybrid',
   });
   expect(host.textContent).toContain('Cosine similarity 0.720');
 });
@@ -224,8 +224,51 @@ it('sends the owner database query with both filters without treating scores as 
     query: 'Database connection failed while processing payments',
     service: 'payment-service',
     severity: 'critical',
-    ranking: 'semantic',
+    ranking: 'hybrid',
   });
   expect(host.textContent).toContain('Cosine similarity');
   expect(host.textContent).toContain('not confidence probabilities');
+});
+
+it('displays a real summary without invented incident metadata', async () => {
+  const real = {
+    ...historical,
+    source: 'real',
+    summary: 'Traffic stopped',
+    root_cause: null,
+    runbook: null,
+    severity: null,
+    http_status: null,
+    incident_date: null,
+    source_ref: 'Report',
+  };
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) => ({
+      ok: true,
+      json: async () =>
+        url.includes('/incidents?')
+          ? { items: [real], total: 1 }
+          : url.endsWith(real.id)
+            ? { incident: real }
+            : { items: [] },
+    })),
+  );
+  await act(async () =>
+    root.render(
+      <MonitoringProvider>
+        <KnowledgePage />
+      </MonitoringProvider>,
+    ),
+  );
+  await flush();
+  await act(async () =>
+    (host.querySelector('.knowledge-card .incident-link') as HTMLButtonElement).click(),
+  );
+  await flush();
+  const detail = host.querySelector('dialog')?.textContent;
+  expect(detail).toContain('REAL');
+  expect(detail).toContain('Traffic stopped');
+  expect(detail).not.toContain('HTTP');
+  expect(detail).not.toContain('Runbook steps');
 });

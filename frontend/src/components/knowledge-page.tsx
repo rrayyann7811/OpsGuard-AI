@@ -24,35 +24,52 @@ function HistoricalDetail({ id }: { id: string }) {
         <>
           <h2>{item.title}</h2>
           <div className="dialog-badges">
-            <span className="sample-tag">SYNTHETIC</span>
-            <Badge label={label(item.severity)} />
+            <span className="sample-tag">{item.source.toUpperCase()}</span>
+            <Badge label={label(item.severity ?? 'unknown')} />
             <span>{item.service_name}</span>
           </div>
           <p className="mono">
-            {item.id} · {item.incident_date} · HTTP {item.http_status}
+            {item.id}
+            {item.incident_date && ' · ' + item.incident_date}
+            {item.http_status && ' · HTTP ' + item.http_status}
           </p>
           <h3>Symptoms</h3>
           <p>{item.symptoms}</p>
-          <h3>Error evidence</h3>
-          <pre>
-            {item.error_type}: {item.error_message}
-          </pre>
-          <h3>Historical root cause</h3>
-          <p>{item.root_cause}</p>
-          <h3>Resolution</h3>
-          <p>{item.resolution}</p>
-          <h3>Runbook steps</h3>
-          <ol>
-            {item.runbook.map((step, index) => (
-              <li key={index}>{step}</li>
-            ))}
-          </ol>
-          <h3>Relevant code context</h3>
-          <pre>{item.code_context}</pre>
-          <p>Technology: {item.technology.join(', ')}</p>
+          {(item.error_type || item.error_message) && (
+            <>
+              <h3>Error evidence</h3>
+              <pre>
+                {item.error_type}: {item.error_message}
+              </pre>
+            </>
+          )}
+          <h3>{item.root_cause ? 'Historical root cause' : 'Summary'}</h3>
+          <p>{item.root_cause ?? item.summary}</p>
+          {item.resolution && (
+            <>
+              <h3>Resolution</h3>
+              <p>{item.resolution}</p>
+            </>
+          )}
+          {item.runbook && (
+            <>
+              <h3>Runbook steps</h3>
+              <ol>
+                {item.runbook.map((step, index) => (
+                  <li key={index}>{step}</li>
+                ))}
+              </ol>
+            </>
+          )}
+          {item.code_context && (
+            <>
+              <h3>Relevant code context</h3>
+              <pre>{item.code_context}</pre>
+            </>
+          )}
+          {item.technology.length > 0 && <p>Technology: {item.technology.join(', ')}</p>}
           <p className="muted">
-            Source: {item.source_ref} · {item.id}. Original authored synthetic record, not a real
-            company postmortem.
+            Source: {item.source_ref} · {item.id}.
           </p>
         </>
       )}
@@ -72,8 +89,8 @@ export function HistoricalCards({
         {items.map(({ incident, match }) => (
           <article className="service-card knowledge-card" key={incident.id}>
             <div className="dialog-badges">
-              <span className="sample-tag">SYNTHETIC</span>
-              <Badge label={label(incident.severity)} />
+              <span className="sample-tag">{incident.source.toUpperCase()}</span>
+              <Badge label={label(incident.severity ?? 'unknown')} />
             </div>
             <button
               className="incident-link"
@@ -95,10 +112,11 @@ export function HistoricalCards({
               </p>
             )}
             <p>
-              <strong>Historical cause:</strong> {incident.root_cause}
+              <strong>{incident.root_cause ? 'Historical cause:' : 'Summary:'}</strong>{' '}
+              {incident.root_cause ?? incident.summary}
             </p>
             <p>
-              <strong>Resolution:</strong> {incident.resolution}
+              <strong>Resolution:</strong> {incident.resolution ?? 'Unreported'}
             </p>
             <p className="muted">Source: {incident.source_ref}</p>
             <button
@@ -233,9 +251,8 @@ function AvailableKnowledgePage() {
           query: query.trim(),
           service: service || null,
           severity: severity || null,
-          ranking: 'semantic',
+          ranking: 'hybrid',
           top_k: 3,
-          min_score: 0.3,
         },
         active.signal,
       );
@@ -261,7 +278,7 @@ function AvailableKnowledgePage() {
         <p>
           {isPublicDemo
             ? 'Browse bundled synthetic examples. Semantic search is disabled in this public demonstration.'
-            : 'Search an attributed synthetic incident library with local embeddings.'}{' '}
+            : 'Search historical incidents with BM25 and local embeddings.'}{' '}
           Retrieved historical causes are not verified conclusions about current incidents.
         </p>
       </div>
@@ -271,7 +288,7 @@ function AvailableKnowledgePage() {
         <StatCard
           label="Indexed incidents"
           value={data?.indexed_incidents ?? '—'}
-          detail={`${data?.indexed_chunks ?? '—'} searchable chunks · synthetic dataset`}
+          detail={`${data?.indexed_chunks ?? '—'} searchable chunks`}
           icon={<BookOpen size={18} />}
         />
         <StatCard
@@ -300,7 +317,7 @@ function AvailableKnowledgePage() {
       </p>
       <Panel
         title="Search historical incidents"
-        description="Questions, error messages, stack traces, or incident summaries. Scores are cosine similarity, not confidence probabilities."
+        description="Questions, error messages, stack traces, or incident summaries. Scores are retrieval signals, not confidence probabilities."
       >
         <form className="knowledge-search" onSubmit={search}>
           <label className="search-input">
@@ -380,10 +397,7 @@ function AvailableKnowledgePage() {
         )}
       </Panel>
       {!result && !loading && (
-        <Panel
-          title="Incident knowledge library"
-          description="Indexed historical sources · clearly synthetic, never operational incident records"
-        >
+        <Panel title="Incident knowledge library" description="Indexed historical sources">
           {browse.loading && <LoadingState label="Loading indexed history…" />}
           {browse.error && <ErrorMessage message={browse.error} />}
           {browse.data?.items.length ? (

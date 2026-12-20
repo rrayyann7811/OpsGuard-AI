@@ -50,11 +50,11 @@ def test_dataset_validation_preparation_and_identifiers(tmp_path):
     document = DOCUMENTS[0]
     text = prepare(document)
     assert document.error_message in text and document.resolution in text
-    assert document.id == 'SYN-USR-001' and document.synthetic is True
+    assert document.id == 'SYN-USR-001' and document.source == 'synthetic'
     assert point_id(document.id, 0) == point_id(document.id, 0)
     assert point_id(document.id, 0) != point_id(document.id, 1)
     assert document_hash(document, 'model-a') != document_hash(document, 'model-b')
-    for updates in [{'synthetic':False},{'service_name':'unknown'},{'runbook':[]},{'id':'bad'}]:
+    for updates in [{'synthetic':False},{'service_name':' '},{'runbook':[]},{'id':'bad/id'}]:
         with pytest.raises(ValidationError): HistoricalIncident.model_validate({**document.model_dump(), **updates})
     path = tmp_path/'duplicates.json'
     path.write_text(json.dumps([document.model_dump(mode='json')]*2))
@@ -150,13 +150,13 @@ def test_knowledge_api_pagination_metadata_and_detail(client):
     api, _, _ = client
     page = api.get('/api/knowledge/incidents?page_size=3&service=payment-service').json()
     assert page['total'] == 8 and len(page['items']) == 3
-    assert api.get('/api/knowledge/incidents/SYN-PAY-001').json()['incident']['synthetic']
+    assert api.get('/api/knowledge/incidents/SYN-PAY-001').json()['incident']['source'] == 'synthetic'
     assert api.get('/api/knowledge/incidents/missing').status_code == 404
     assert api.get('/api/knowledge/status').json()['indexed_incidents'] == 24
     assert api.get('/api/knowledge/incidents?page=0').status_code == 422
 
 
-@pytest.mark.parametrize('body',[{'query':' '},{'query':'ab'},{'query':'x'*6001},{'query':'payment','top_k':11},{'query':'payment','service':'unknown'},{'query':'payment','extra':True}])
+@pytest.mark.parametrize('body',[{'query':' '},{'query':'ab'},{'query':'x'*6001},{'query':'payment','top_k':11},{'query':'payment','ranking':'unknown'},{'query':'payment','extra':True}])
 def test_search_validation(client, body):
     assert client[0].post('/api/knowledge/search',json=body).status_code == 422
 
@@ -189,6 +189,7 @@ def test_similar_incident_uses_sqlite_evidence_without_modifying_status(client):
 
 
 def test_embedding_interface_handles_missing_model_and_dimension():
+    pytest.importorskip("sentence_transformers", reason="Install the optional MiniLM stack")
     settings=Settings(embedding_model='nonexistent/offline-model')
     # No external download: constructor is mocked and configured offline.
     with patch('sentence_transformers.SentenceTransformer', side_effect=OSError('not cached')):
@@ -247,3 +248,48 @@ def test_evaluation_metric_denominators_and_no_match():
         assert method['recall_at_3'] == .5
         assert method['mrr'] == .5
         assert method['no_match_accuracy'] == 1
+
+
+def test_rrf_scores_filters_thresholds_and_refresh(store):
+    docs = DOCUMENTS[:4]
+    store.index(docs)
+    query = "uniquelexeme"
+    dense = store.search(query, ranking="semantic", top_k=4)
+    assert all(hit["similarity_score"] == hit["rank_score"] for hit in dense)
+    assert store.search(query)[0]["ranking_signals"] == ["semantic"]
+    target = next(doc for doc in docs if doc.id == dense[-1]["incident"]["id"])
+    store.index([target.model_copy(update={"summary": query})])
+    hit = store.search(query)[0]
+    assert hit["incident"]["id"] == target.id
+    assert hit["ranking_signals"] == ["semantic", "bm25"]
+    assert hit["rank_score"] == pytest.approx(1 / 64 + 1 / 61)
+    assert all(h["incident"]["id"] != target.id for h in store.search(query, exclude_id=target.id))
+    store.settings.knowledge_hybrid_min_score = .04
+    assert store.search(query) == []
+    assert store.search(query, ranking="semantic")
+    store.settings.knowledge_semantic_min_score = 1
+    assert not store.search("payment", ranking="semantic")
+    assert store.search(query, min_score=0)
+
+
+def test_bm25_recovers_outside_dense_window(store):
+    docs = [DOCUMENTS[0].model_copy(update={"id": str(i), "title": "ordinary"}) for i in range(32)]
+    docs.append(DOCUMENTS[0].model_copy(update={"id": "rare", "title": "payment rarelexeme"}))
+    store.index(docs)
+    query = "rarelexeme"
+    assert all(h["incident"]["id"] != "rare" for h in store.search(query, ranking="semantic"))
+    hits = store.search(query)
+    lexical = next(h for h in hits if h["incident"]["id"] == "rare")
+    assert lexical["ranking_signals"] == ["bm25"]
+    assert lexical["rank_score"] == pytest.approx(1 / 61)
+    assert isinstance(lexical["similarity_score"], float)
+
+
+def test_api_accepts_unregistered_history(client):
+    api, store, _ = client
+    store.index([HistoricalIncident(id="Example.v1", title="Timeout", service_name="Free Text",
+        source="real", source_ref="public", symptoms="timeouts", summary="timeouts")])
+    response = api.post("/api/knowledge/search", json={"query": "timeouts", "service": "Free Text"})
+    assert response.json()["ranking"] == "hybrid"
+    assert response.json()["items"][0]["incident"]["source"] == "real"
+    assert api.get("/api/knowledge/incidents", params={"service": "Free Text"}).json()["total"] == 1

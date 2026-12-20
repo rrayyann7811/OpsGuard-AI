@@ -1,4 +1,6 @@
-# Retrieval evaluation
+# Historical synthetic retrieval evaluation
+
+This report predates the BM25 and reciprocal rank fusion implementation. See [the current public postmortem evaluation](BENCHMARKS.md#public-postmortem-retrieval) for the new ranking and thresholds.
 
 These are measured results from the actual cached Sentence Transformers model and persistent local Qdrant. They are not mock-vector results or invented accuracy estimates. Full per-query rankings and timings: `evaluation/retrieval_results.json` (local-only reference; not included in this release). Queries/labels: `evaluation/retrieval_queries.json` (local-only reference; not included in this release).
 

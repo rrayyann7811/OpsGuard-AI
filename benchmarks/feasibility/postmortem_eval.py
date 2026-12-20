@@ -1,118 +1,100 @@
-"""Real public postmortems (danluu/post-mortems) vs OpsGuard's historical-knowledge layer.
-
-1. Schema fit: can real postmortems be loaded through HistoricalIncident as-is?
-2. Retrieval: for each categorised postmortem, are the top-3 retrieved incidents from the same
-   failure category? --embedder minilm uses the project's pinned model (needs the model cache);
-   --embedder tfidf is a lexical stand-in that runs anywhere.
-"""
+"""Hold out half the labelled queries while searching all other documents in KnowledgeStore."""
 import argparse
 import json
-import re
 import sys
 from collections import Counter
-from datetime import date
 from pathlib import Path
-
-import numpy as np
-
-SKIP = {"Table of Contents", "Other lists of postmortems", "Analysis", "Contributors"}
-MIN_SCORE = 0.25  # KnowledgeStore.search default
+from statistics import mean
 
 
-def parse(readme):
-    section, out = None, []
-    for line in Path(readme).read_text().splitlines():
-        m = re.match(r"^## (.+)", line)
-        if m:
-            section = m.group(1).strip()
-            continue
-        if section is None or section in SKIP:
-            continue
-        m = re.match(r"^\[([^\]]+)\]\((http[^)]+)\)\.?\s*(.*)", line.strip())
-        if m and len(m.group(3)) > 20:
-            text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", m.group(3))
-            out.append({"category": section, "company": m.group(1), "url": m.group(2), "text": text})
-    return out
+class Tfidf:
+    model_key = "benchmark-tfidf-v1"
 
-
-def schema_fit(posts, backend):
-    sys.path.insert(0, backend)
-    from pydantic import ValidationError
-    from app.knowledge_documents import HistoricalIncident
-    failures, valid = Counter(), 0
-    for i, p in enumerate(posts):
-        # Best-faith mapping: everything a real postmortem actually provides, nothing invented.
-        doc = {"id": f"PM-{i:03d}", "title": f"{p['company']} outage", "service_name": p["company"],
-               "symptoms": p["text"], "error_type": "", "error_message": "", "root_cause": "",
-               "resolution": "", "technology": [], "severity": "high", "incident_date": str(date.today()),
-               "source_ref": p["url"], "runbook": [], "code_context": "", "http_status": None, "synthetic": False}
-        try:
-            HistoricalIncident.model_validate(doc)
-            valid += 1
-        except ValidationError as e:
-            for err in e.errors():
-                failures[str(err["loc"][0])] += 1
-    return {"postmortems": len(posts), "valid_as_is": valid, "rejecting_fields": dict(failures.most_common())}
-
-
-def embed(texts, kind):
-    if kind == "tfidf":
+    def __init__(self, texts):
         from sklearn.feature_extraction.text import TfidfVectorizer
-        m = TfidfVectorizer(stop_words="english", sublinear_tf=True, ngram_range=(1, 2), min_df=1).fit_transform(texts)
-        v = m.toarray()
-    else:
-        from sentence_transformers import SentenceTransformer
-        model = SentenceTransformer("sentence-transformers/all-MiniLM-L6-v2",
-                                    revision="c9745ed1d9f207416be6d2e6f8de32d1f16199bf", device="cpu")
-        v = model.encode(texts, normalize_embeddings=True)
-    v = v / np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-12)
-    return v
+        self.model = TfidfVectorizer(stop_words="english", sublinear_tf=True, ngram_range=(1, 2)).fit(texts)
+
+    def split(self, text):
+        return [text]
+
+    def encode(self, texts):
+        return self.model.transform(texts).toarray().tolist()
 
 
-def retrieval(posts, kind, k=3, min_score=MIN_SCORE):
-    labelled = [p for p in posts if p["category"] != "Uncategorized"]
-    texts = [p["text"] for p in posts]  # search over the whole corpus, like a real index
-    vecs = embed(texts, kind)
-    idx = {id(p): i for i, p in enumerate(posts)}
-    sims = vecs @ vecs.T
-    cats = [p["category"] for p in posts]
-    prior = Counter(p["category"] for p in labelled)
-    per_cat, empty, rows = {}, 0, []
-    for p in labelled:
-        i = idx[id(p)]
-        order = [j for j in np.argsort(-sims[i]) if j != i and sims[i, j] >= min_score][:k]
-        if not order:
-            empty += 1
-        hits = [cats[j] == p["category"] for j in order]
-        rows.append((p["category"], sum(hits) / k, 1.0 if hits and hits[0] else 0.0))
-    for c in prior:
-        r = [x for x in rows if x[0] == c]
-        per_cat[c] = {"queries": len(r), "precision_at_3": round(sum(x[1] for x in r) / len(r), 3),
-                      "top1_same_category": round(sum(x[2] for x in r) / len(r), 3),
-                      # chance of a random corpus item sharing the category
-                      "random_baseline": round((prior[c] - 1) / (len(posts) - 1), 3)}
-    macro = lambda key: round(float(np.mean([v[key] for v in per_cat.values()])), 3)
-    return {"embedder": kind, "corpus": len(posts), "queries": len(labelled), "min_score": min_score,
-            "queries_with_no_result_above_threshold": empty,
-            "macro_precision_at_3": macro("precision_at_3"), "macro_top1_same_category": macro("top1_same_category"),
-            "macro_random_baseline": macro("random_baseline"), "per_category": per_cat}
+def split(docs):
+    # Sort by the hash of the source URL. Alternate within each category,
+    # keeping the running parity to balance categories with odd counts.
+    labelled = sorted((doc for doc in docs if doc.category != "unknown"),
+                      key=lambda doc: (doc.category, doc.id))
+    return labelled[::2], labelled[1::2]
+
+
+def evaluate(docs, mode):
+    from qdrant_client import QdrantClient
+    from app.config import Settings
+    from app.knowledge_documents import prepare
+    from app.knowledge_store import KnowledgeStore
+    from app.retrieval_metrics import calibrate, metrics, ranked_queries
+
+    # Do not inherit a developer's alternate embedding model or remote database.
+    settings = Settings(embedding_local_only=False, qdrant_url="", **{
+        name: Settings.model_fields[name].default
+        for name in ("embedding_model", "embedding_revision", "embedding_dimension")
+    })
+    embedder = None
+    if mode == "tfidf":
+        embedder = Tfidf([prepare(doc) for doc in docs])
+        settings = settings.model_copy(update={"embedding_dimension": len(embedder.model.vocabulary_)})
+    store = KnowledgeStore(settings, client=QdrantClient(":memory:"), embedder=embedder)
+    ranking = "hybrid" if mode == "hybrid" else "semantic"
+    train, test = split(docs)
+
+    def score(group):
+        queries = [{"query": doc.summary, "exclude_id": doc.id,
+                    "relevant_ids": [d.id for d in docs if d.category == doc.category and d.id != doc.id]}
+                   for doc in group]
+        return list(ranked_queries(store, queries, ranking))
+
+    try:
+        indexed = store.index(docs)
+        calibration = calibrate(score(train))
+        cutoff = calibration["suggested_threshold"]
+        rows = score(test)
+        categories = {}
+        for category in sorted({doc.category for doc in test}):
+            subset = [row for doc, row in zip(test, rows) if doc.category == category]
+            categories[category] = {"queries": len(subset),
+                                    "random_baseline": len(subset[0][0]) / (len(docs) - 1),
+                                    **metrics(subset, cutoff)}
+        return {"mode": mode, "indexed": indexed["indexed_incidents"], "train": len(train),
+                "test": len(test), "calibration": calibration, "per_category": categories,
+                "macro_precision_at_3": mean(row["precision_at_3"] for row in categories.values()),
+                "macro_random_baseline": mean(row["random_baseline"] for row in categories.values()),
+                "held_out": metrics(rows, cutoff)}
+    finally:
+        store.close()
 
 
 def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--readme", required=True)
-    ap.add_argument("--backend", required=True)
-    ap.add_argument("--embedder", choices=["tfidf", "minilm"], default="tfidf")
-    ap.add_argument("--out", required=True)
-    args = ap.parse_args()
-    posts = parse(args.readme)
-    report = {"corpus": {"postmortems": len(posts), "by_category": dict(Counter(p["category"] for p in posts)),
-                         "median_words": int(np.median([len(p["text"].split()) for p in posts]))},
-              "schema_fit": schema_fit(posts, args.backend),
-              "retrieval": retrieval(posts, args.embedder),
-              "retrieval_no_threshold": retrieval(posts, args.embedder, min_score=-1.0)}
-    Path(args.out).write_text(json.dumps(report, indent=2))
-    print(json.dumps(report, indent=1))
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--readme", type=Path, required=True)
+    parser.add_argument("--backend", required=True)
+    parser.add_argument("--embedder", choices=["tfidf", "minilm", "hybrid"], default="tfidf")
+    parser.add_argument("--out", type=Path, required=True)
+    args = parser.parse_args()
+    sys.path.insert(0, args.backend)
+    from app.knowledge_import import read_import
+    from app.config import get_settings
+
+    docs, validation = read_import(args.readme, "import-list", get_settings().knowledge_max_documents)
+    report = {"schema_fit": validation, "by_category": dict(Counter(d.category for d in docs))}
+    if not validation["invalid"]:
+        report["retrieval"] = evaluate(docs, args.embedder)
+    output = json.dumps(report, indent=2)
+    args.out.write_text(output)
+    print(output)
+    if validation["invalid"]:
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

@@ -22,7 +22,7 @@
     ],
     "code_context": "const email = request.body.email; validateEmail(email);",
     "http_status": 500,
-    "synthetic": true
+    "source": "synthetic"
   },
   {
     "id": "SYN-USR-002",
@@ -47,7 +47,7 @@
     ],
     "code_context": "return user.profile.displayName;",
     "http_status": 500,
-    "synthetic": true
+    "source": "synthetic"
   },
   {
     "id": "SYN-USR-003",
@@ -72,7 +72,7 @@
     ],
     "code_context": "userRepository.findById(id);",
     "http_status": 503,
-    "synthetic": true
+    "source": "synthetic"
   },
   {
     "id": "SYN-USR-004",
@@ -97,7 +97,7 @@
     ],
     "code_context": "verifySession(token, verificationKeys);",
     "http_status": 401,
-    "synthetic": true
+    "source": "synthetic"
   },
   {
     "id": "SYN-USR-005",
@@ -122,7 +122,7 @@
     ],
     "code_context": "await fetch(profileUrl, { signal: AbortSignal.timeout(1000) });",
     "http_status": 504,
-    "synthetic": true
+    "source": "synthetic"
   },
   {
     "id": "SYN-USR-006",
@@ -147,7 +147,7 @@
     ],
     "code_context": "validateIssuer(process.env.AUTH_ISSUER);",
     "http_status": 500,
-    "synthetic": true
+    "source": "synthetic"
   },
   {
     "id": "SYN-USR-007",
@@ -172,7 +172,7 @@
     ],
     "code_context": "SELECT id FROM users WHERE normalized_email = ?;",
     "http_status": 503,
-    "synthetic": true
+    "source": "synthetic"
   },
   {
     "id": "SYN-USR-008",
@@ -197,7 +197,7 @@
     ],
     "code_context": "cache.set(userId, response); // requires size and TTL limits",
     "http_status": 500,
-    "synthetic": true
+    "source": "synthetic"
   },
   {
     "id": "SYN-ORD-001",
@@ -222,7 +222,7 @@
     ],
     "code_context": "validatePositiveCents(body.amount_cents);",
     "http_status": 500,
-    "synthetic": true
+    "source": "synthetic"
   },
   {
     "id": "SYN-ORD-002",
@@ -247,7 +247,7 @@
     ],
     "code_context": "const firstPrice = cart.items[0].price_cents;",
     "http_status": 500,
-    "synthetic": true
+    "source": "synthetic"
   },
   {
     "id": "SYN-ORD-003",
@@ -272,7 +272,7 @@
     ],
     "code_context": "try { await tx.createOrder(); } finally { await tx.close(); }",
     "http_status": 503,
-    "synthetic": true
+    "source": "synthetic"
   },
   {
     "id": "SYN-ORD-004",
@@ -297,7 +297,7 @@
     ],
     "code_context": "fetch(new URL(`/users/${userId}`, USER_SERVICE_URL));",
     "http_status": 503,
-    "synthetic": true
+    "source": "synthetic"
   },
   {
     "id": "SYN-ORD-005",
@@ -322,7 +322,7 @@
     ],
     "code_context": "async function createOrder() { return repository.insert(); }",
     "http_status": 500,
-    "synthetic": true
+    "source": "synthetic"
   },
   {
     "id": "SYN-ORD-006",
@@ -347,7 +347,7 @@
     ],
     "code_context": "await paymentClient.process(order, { timeoutMs: 500 });",
     "http_status": 503,
-    "synthetic": true
+    "source": "synthetic"
   },
   {
     "id": "SYN-ORD-007",
@@ -372,7 +372,7 @@
     ],
     "code_context": "const initialStatus = validateStatus(process.env.INITIAL_ORDER_STATUS);",
     "http_status": 500,
-    "synthetic": true
+    "source": "synthetic"
   },
   {
     "id": "SYN-ORD-008",
@@ -397,7 +397,7 @@
     ],
     "code_context": "if (items.length > MAX_ITEMS) throw new PayloadTooLarge();",
     "http_status": 413,
-    "synthetic": true
+    "source": "synthetic"
   },
   {
     "id": "SYN-PAY-001",
@@ -422,7 +422,7 @@
     ],
     "code_context": "if (!Number.isSafeInteger(amount_cents) || amount_cents <= 0) reject();",
     "http_status": 400,
-    "synthetic": true
+    "source": "synthetic"
   },
   {
     "id": "SYN-PAY-002",
@@ -447,7 +447,7 @@
     ],
     "code_context": "const id = providerResult.transactionId;",
     "http_status": 500,
-    "synthetic": true
+    "source": "synthetic"
   },
   {
     "id": "SYN-PAY-003",
@@ -472,7 +472,7 @@
     ],
     "code_context": "await ledger.recordPayment(payment);",
     "http_status": 503,
-    "synthetic": true
+    "source": "synthetic"
   },
   {
     "id": "SYN-PAY-004",
@@ -497,7 +497,7 @@
     ],
     "code_context": "const total_cents = amount_cents + Math.round(amount_cents * 0.02);",
     "http_status": 500,
-    "synthetic": true
+    "source": "synthetic"
   },
   {
     "id": "SYN-PAY-005",
@@ -522,7 +522,7 @@
     ],
     "code_context": "fetch(providerUrl, { signal: AbortSignal.timeout(1000) });",
     "http_status": 504,
-    "synthetic": true
+    "source": "synthetic"
   },
   {
     "id": "SYN-PAY-006",
@@ -547,7 +547,7 @@
     ],
     "code_context": "if (!Number.isFinite(Number(FEE_RATE))) rejectConfig();",
     "http_status": 500,
-    "synthetic": true
+    "source": "synthetic"
   },
   {
     "id": "SYN-PAY-007",
@@ -572,7 +572,7 @@
     ],
     "code_context": "if (!provider.authorized) throw new PaymentFailure();",
     "http_status": 502,
-    "synthetic": true
+    "source": "synthetic"
   },
   {
     "id": "SYN-PAY-008",
@@ -597,6 +597,6 @@
     ],
     "code_context": "await idempotencyStore.reserve(operationId);",
     "http_status": 503,
-    "synthetic": true
+    "source": "synthetic"
   }
 ]

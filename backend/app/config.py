@@ -40,6 +40,9 @@ class Settings(BaseSettings):
     embedding_model: str = Field("sentence-transformers/all-MiniLM-L6-v2", min_length=1, max_length=300)
     embedding_revision: str = Field("c9745ed1d9f207416be6d2e6f8de32d1f16199bf", pattern=r"^[0-9a-f]{40}$")
     embedding_dimension: int = Field(384, ge=1, le=4096)
+    knowledge_max_documents: int = Field(50000, ge=1)
+    knowledge_semantic_min_score: float = Field(.25, ge=-1, le=1)
+    knowledge_hybrid_min_score: float = Field(.016, ge=0, le=1)
     embedding_local_only: bool = True
 
     agent_execution_backend: Literal["local-codex", "local-ollama", "managed-codex", "test-double"] = "local-ollama"
