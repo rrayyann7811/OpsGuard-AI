@@ -9,9 +9,8 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 pytest.importorskip("qdrant_client", reason="Install optional requirements-rag.lock.txt for knowledge tests")
 from qdrant_client import QdrantClient, models
-from sqlalchemy import create_engine
+from app.database import build_engine
 from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
 from app.config import Settings
 from app.database import Base, get_db
 from app.main import app
@@ -133,7 +132,7 @@ def test_partial_upsert_not_exposed_and_retry_recovers(store):
 @pytest.fixture
 def client(store):
     store.index(DOCUMENTS)
-    engine = create_engine('sqlite:///:memory:', connect_args={'check_same_thread':False}, poolclass=StaticPool)
+    engine = build_engine('sqlite:///:memory:')
     Base.metadata.create_all(engine)
     factory = sessionmaker(bind=engine)
     from app.database import seed_services

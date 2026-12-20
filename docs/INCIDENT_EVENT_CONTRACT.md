@@ -161,11 +161,42 @@ matching messages, frames, routes and error types. Repeated values remain
 correlatable in stored evidence. Treat this as pseudonymous data. Format
 detection can miss secrets and Luhn-valid numeric identifiers can match cards.
 
+Card candidates must also match one of these issuer ranges after removing
+spaces and hyphens. HDFS block IDs prefixed with `blk_` or `blk_-` are excluded.
+
+| Issuer | Prefix | Digits |
+| --- | --- | --- |
+| Visa | 4 | 13, 16, 19 |
+| Mastercard | 51–55 or 2221–2720 | 16 |
+| Amex | 34 or 37 | 15 |
+| Discover | 6011, 644–649 or 65 | 16–19 |
+
 Set `REDACTION_SALT` to a strong random secret shared across backend processes
 and restarts within one deployment. Both entry points refuse startup with
 `ENVIRONMENT=production` if it is missing or blank. Development falls back to
 a random per-process key and logs a warning. Rotation changes future tokens.
 Previously stored evidence is unchanged.
+
+#### Backfill historical incidents
+
+From `backend/` with the backend environment activated, use the deployment's
+`DATABASE_URL` and `REDACTION_SALT`. Back up the database and pause ingestion
+for a consistent scan. Review the dry-run counts before applying changes.
+
+```sh
+python -m app.redaction_backfill --dry-run
+python -m app.redaction_backfill --apply
+```
+
+Both modes print only scanned and changed row counts per table. Dry-run
+does not write. Apply commits each batch of up to 500 rows independently.
+After an interruption, rerun with the same salt. Existing tokens stay intact,
+including false positives whose original values cannot be recovered.
+
+The command scans incident `error_message`, `stack_trace` and `endpoint`,
+plus event `message` and nested `evidence` (the `metadata` JSON column).
+It removes endpoint queries and fragments and leaves incident signatures,
+templates and group membership unchanged.
 
 Incident severity maps warning → medium, error → high, with 503/504 → critical. Source severity remains intact in each event. A successful webhook delivery never resolves an incident.
 

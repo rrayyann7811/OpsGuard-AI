@@ -6,7 +6,8 @@ from unittest.mock import patch
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, select
+from sqlalchemy import select
+from app.database import build_engine
 from sqlalchemy.orm import sessionmaker
 from app.main import app
 from app.database import Base, get_db
@@ -27,7 +28,7 @@ def event(**kwargs):
 
 @pytest.fixture
 def api(tmp_path):
-    engine = create_engine("sqlite:///" + str(tmp_path / "incidents.db"), connect_args={"check_same_thread": False})
+    engine = build_engine("sqlite:///" + str(tmp_path / "incidents.db"))
     factory = sessionmaker(bind=engine)
     settings = Settings(monitor_enabled=False, incident_webhook_token=TOKEN, incident_management_token=TOKEN,
                         enable_incident_management=True, environment="development")
@@ -283,7 +284,7 @@ def test_restart_preserves_clusters(tmp_path):
 
 def test_upgrade_old_incidents_twice(tmp_path):
     from app.database import initialize_database
-    engine = create_engine(f"sqlite:///{tmp_path}/old.db")
+    engine = build_engine(f"sqlite:///{tmp_path}/old.db")
     with engine.begin() as db:
         db.exec_driver_sql("CREATE TABLE incidents (id TEXT PRIMARY KEY)")
         db.exec_driver_sql("INSERT INTO incidents VALUES ('old')")
@@ -366,7 +367,7 @@ def test_v1_sqlite_migration_preserves_events(tmp_path):
     from sqlalchemy.schema import CreateTable
     from sqlalchemy import inspect
     from app.database import initialize_database
-    engine = create_engine(f"sqlite:///{tmp_path}/previous.db")
+    engine = build_engine(f"sqlite:///{tmp_path}/previous.db")
     with engine.begin() as conn:
         for model in (Incident, IncidentEvent):
             ddl = str(CreateTable(model.__table__).compile(engine))
@@ -561,3 +562,36 @@ def test_correlated_evidence_before_template_grouping(api):
         assert data["endpoint"] == f"/nodes/{token}"
         assert data["attributes"]["number"].startswith("<card:") and data["attributes"]["port"] == 80
     assert ids[0] == ids[1]
+
+
+def test_backfill_batches(api, capsys):
+    from app.redaction_backfill import backfill
+
+    client, factory, _ = api
+    post(client)
+    raw = "alice@example.org"
+    with factory.begin() as db:
+        incident = db.scalar(select(Incident))
+        incident.error_message = incident.stack_trace = raw
+        incident.endpoint = "/" + raw + "?private=yes"
+        for _ in range(500):
+            db.add(IncidentEvent(incident_id=incident.id, event_id=str(uuid4()), timestamp=now(),
+                                 error_type="Test", message=raw,
+                                 evidence={"nested": [raw], "attributes": {"password": "hidden"}}))
+    capsys.readouterr()
+    for apply, count in [(False, 500), (True, 500), (True, 0)]:
+        backfill(factory, b"test", apply)
+        assert capsys.readouterr().out.splitlines() == [
+            f"incidents scanned=1 changed={int(bool(count))}",
+            f"incident_events scanned=501 changed={count}",
+        ]
+        with factory() as db:
+            incident = db.scalar(select(Incident))
+            last = db.scalar(select(IncidentEvent).order_by(IncidentEvent.id.desc()))
+            if apply:
+                assert incident.error_message.startswith("<email:")
+                assert incident.stack_trace == last.message == incident.error_message
+                assert incident.endpoint == "/" + last.message
+                assert last.evidence == {"nested": [last.message], "attributes": {"password": "[REDACTED]"}}
+            else:
+                assert incident.error_message == last.message == last.evidence["nested"][0] == raw

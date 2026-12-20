@@ -64,14 +64,22 @@ class InvestigationManager:
 
     async def stop(self):
         self.stopping=True;self.wakeup.set()
-        if self.current: self.current.cancel()
+        if self.current:
+            self.cancel_once(self.current)
+            await asyncio.wait({self.current})
+        # The supervisor handles cancellation before run_one's first instruction.
         if self.task: await self.task
         if isinstance(self.adapter, ManagedCodexAdapter): await self.adapter.aclose()
         # Queued/unfinished rows are marked FAILED on the next startup, never COMPLETED.
 
+    @staticmethod
+    def cancel_once(task):
+        if not task.cancelling():
+            task.cancel()
+
     def cancel(self,id):
         if self.loop and self.current_id==id and self.current:
-            self.loop.call_soon_threadsafe(self.current.cancel)
+            self.loop.call_soon_threadsafe(self.cancel_once, self.current)
         self.notify()
 
     def update(self,id,status,message,evidence=None,metadata=None):
@@ -112,7 +120,8 @@ class InvestigationManager:
             self.current_id=id
             self.current=asyncio.create_task(self.run_one(id))
             try: await self.current
-            except asyncio.CancelledError: pass
+            except asyncio.CancelledError:
+                self.finish_failure(id,'CANCELLED','CANCELLED','Investigation cancelled; no report accepted.',[])
             finally: self.current=None;self.current_id=None
 
     async def run_one(self,id):

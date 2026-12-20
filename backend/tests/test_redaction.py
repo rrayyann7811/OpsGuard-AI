@@ -76,3 +76,24 @@ def test_development_warning(caplog):
 def test_long_ipv6_and_numeric_digest():
     assert re.fullmatch(r"<ip:[0-9a-f]{16}>", redact("ab:cd:ef:12:34:56:78:90"))
     assert redact("<ip:4111111111111111>") == "<ip:4111111111111111>"
+
+
+@pytest.mark.parametrize("value", [
+    "1734672000000", "1734672000000000001", "blk_4111111111111111", "blk_-4111111111111111",
+])
+def test_non_card_identifiers(value):
+    assert redact(value) == value
+
+
+@pytest.mark.parametrize("prefix,size,valid", [
+    ("4", 13, True), ("4", 19, True), ("4", 15, False),
+    ("51", 16, True), ("55", 16, True), ("56", 16, False),
+    ("2220", 16, False), ("2221", 16, True), ("2720", 16, True), ("2721", 16, False),
+    ("34", 15, True), ("37", 16, False), ("6011", 19, True),
+    ("643", 16, False), ("644", 17, True), ("649", 18, True), ("65", 16, True),
+])
+def test_card_ranges(prefix, size, valid):
+    from app.redaction import luhn
+    stem = prefix.ljust(size - 1, "0")
+    number = next(stem + d for d in "0123456789" if luhn(stem + d))
+    assert redact(number).startswith("<card:") is valid
