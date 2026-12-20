@@ -541,3 +541,23 @@ def test_batch_byte_boundary(api):
     assert client.post(url, headers=headers, content=body).status_code == 202
     assert client.post(url, headers=headers, content=body + b" ").status_code == 413
     assert app.state.ingest.accepted == 1
+
+
+def test_correlated_evidence_before_template_grouping(api):
+    client, factory, _ = api
+    ids = []
+    for ip in ("192.0.2.10", "192.0.2.11"):
+        payload = log_event(error_message=f"failure at {ip}", stack_trace=f"at connect {ip}:80",
+                            endpoint=f"/nodes/{ip}?peer={ip}&token=private",
+                            attributes={"peer": ip, "number": 4111111111111111, "port": 80})
+        row = post(client, payload)["incident"]
+        ids.append(row["id"])
+        assert ip not in str(row) and "private" not in str(row)
+        with factory() as db:
+            data = db.scalar(select(IncidentEvent).where(IncidentEvent.event_id == payload["event_id"])).evidence
+        token = data["attributes"]["peer"]
+        assert ip not in str(data) and "private" not in str(data)
+        assert token.startswith("<ip:") and token in data["error_message"] and token in data["stack_trace"]
+        assert data["endpoint"] == f"/nodes/{token}"
+        assert data["attributes"]["number"].startswith("<card:") and data["attributes"]["port"] == 80
+    assert ids[0] == ids[1]

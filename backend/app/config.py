@@ -8,6 +8,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class Settings(BaseSettings):
     app_name: str = "OpsGuard AI"
+    redaction_salt: SecretStr = SecretStr("")
     environment: str = "development"
     database_url: str = "sqlite:///./opsguard.db"
     cors_origins: list[str] = ["http://localhost:3000", "http://127.0.0.1:3000"]

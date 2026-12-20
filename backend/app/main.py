@@ -8,6 +8,7 @@ from app.grouping import Grouping
 from app.incidents import router, write_batch
 from app.ingestion import IngestQueue
 from app.monitor import ServiceMonitor
+from app.redaction import redaction_key
 from app.security import BodyLimit
 from app.knowledge_store import KnowledgeStore
 from app.knowledge_api import router as knowledge_router
@@ -28,6 +29,7 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(app):
+    redaction_key(settings)
     if settings.grouping_mode == "template" and engine.dialect.name != "sqlite" and not settings.template_state_path:
         raise RuntimeError("TEMPLATE_STATE_PATH is required for template grouping with a non-SQLite database")
     initialize_database(engine)

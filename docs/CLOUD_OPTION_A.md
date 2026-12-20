@@ -42,6 +42,11 @@ Repository: https://github.com/rrayyann7811/OpsGuard-AI, branch `main`.
 
 `render.yaml` records these settings, with free plan and automatic deployment off. **Do not apply it now.** PORT is supplied by Render; the startup script fails if missing rather than silently binding a wrong port. No Docker or optional requirements-rag dependencies are needed. Python version selection follows [Render Python version guidance](https://render.com/docs/python-version); a real Linux/Render dependency installation has not been run by this preparation.
 
+Set `REDACTION_SALT` separately as a server-side secret before starting in
+production. Generate a deployment-specific random value and keep it stable
+across restarts. The hosted entry point checks this setting even with writes
+disabled. Never expose it in the frontend or commit it.
+
 Set these non-secret server variables:
 
 ```text

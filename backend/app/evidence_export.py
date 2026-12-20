@@ -55,6 +55,9 @@ def source_path(value, service):
 
 
 def clean_text(value):
+    # Reject raw credentials before pseudonymization can hide them from export checks.
+    if re.search(r'(?i)\b(?:(?:AKIA|ASIA)[A-Z0-9]{16}|gh[pousr]_[A-Za-z0-9_]+|github_pat_[\w-]+|xox[a-z]-[\w-]+)\b', value):
+        raise ExportError('Credential content is not exportable')
     result = sanitize(value)
     result = re.sub(r'(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+', 'Bearer [REDACTED]', result)
     result = re.sub(r'\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b', '[EMAIL REDACTED]', result)

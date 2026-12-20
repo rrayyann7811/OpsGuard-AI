@@ -12,11 +12,14 @@ from uuid import UUID
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from pydantic import field_validator
+from pydantic import SecretStr, field_validator
+from app.redaction import redaction_key
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class HostedSettings(BaseSettings):
+    environment: str = "development"
+    redaction_salt: SecretStr = SecretStr("")
     cors_origins: list[str] = []
     model_config = SettingsConfigDict(env_file=None, extra="ignore")
 
@@ -38,6 +41,7 @@ class HostedSettings(BaseSettings):
 
 def create_app(settings: HostedSettings | None = None):
     settings = settings or HostedSettings()
+    redaction_key(settings)
     app = FastAPI(title="OpsGuard AI read-only cloud API", version="0.1.0")
 
     @app.middleware("http")

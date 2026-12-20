@@ -175,7 +175,7 @@ def test_reject_unauthorized_files_without_reading(bundle,path):
         with pytest.raises(ValueError): EvidenceExportBuilder([approval_digest(bundle)]).build(bundle)
 
 
-@pytest.mark.parametrize('content',['AKIAABCDEFGHIJKLMNOP','ghp_privatecanary123','/Users/private/file',
+@pytest.mark.parametrize('content',['AKIAABCDEFGHIJKLMNOP','ghp_privatecanary123','xoxb-privatecanary123','/Users/private/file',
                                   'https://internal.example.invalid/incident','file .env credentials'])
 def test_residual_sensitive_content_rejected(bundle,content):
     bundle['evidence'][0]['content']=content
