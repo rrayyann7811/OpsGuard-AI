@@ -16,6 +16,7 @@ from app.database import get_db
 from app.models import Incident, IncidentEvent, Service as RegisteredService, now
 from app.service_catalog import ServiceName, V1Service
 from app.monitor import unknown
+from app.redaction import redact, redaction_key
 
 router = APIRouter(prefix="/api", tags=["Incidents"])
 
@@ -85,14 +86,6 @@ class EventV2(EventInput):
         if not self.severity:
             raise ValueError("Provide severity or a recognized level")
         return self
-
-
-def redact(value):
-    value = re.sub(r"(?i)bearer\s+[^\s,;]+", "Bearer [REDACTED]", value)
-    value = re.sub(r"""(?ix)(["']?(?:password|passwd|token|secret|authorization|api[_-]?key)["']?\s*[:=]\s*)(?:"[^"\n]*"|'[^'\n]*'|[^\s,;]+)""", r"\1[REDACTED]", value)
-    value = re.sub(r"[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}", "[EMAIL]", value)
-    value = re.sub(r"(https?://)[^/@\s]+:[^/@\s]+@", r"\1[REDACTED]@", value)
-    return value
 
 
 def signature(payload):
@@ -239,21 +232,38 @@ def write_batch(factory, grouping, settings, batch):
     return results
 
 
+def clean_attribute(name, value, key):
+    if re.search(r"password|passwd|token|secret|authorization|api[_-]?key", name, re.I):
+        cleaned = redact(str(value), key=key)
+        return cleaned if re.fullmatch(r"<[a-z]+:[a-f0-9]{16}>(?::<port>)?", cleaned) else "[REDACTED]"
+    if isinstance(value, str):
+        return redact(value, key=key)
+    if type(value) is int:
+        cleaned = redact(str(value), key=key)
+        if cleaned != str(value):
+            return cleaned
+    return value
+
+
 def store_event(db, grouping, settings, event, received, active):
+    key_bytes = redaction_key(settings)
+
+    def clean(value):
+        return redact(value, key=key_bytes)
+
     evidence = event.model_dump(mode="json")
     count = 1
     if isinstance(event, EventV2):
         count = event.count
         evidence["attributes"] = {
-            redact(key): ("[REDACTED]" if re.search(r"password|passwd|token|secret|authorization|api[_-]?key", key, re.I)
-                          else redact(value) if isinstance(value, str) else value)
+            clean(key): clean_attribute(key, value, key_bytes)
             for key, value in event.attributes.items()
         }
         if event.level:
-            evidence["level"] = redact(event.level)
+            evidence["level"] = clean(event.level)
     for key in ("error_message", "error_type", "stack_trace", "endpoint"):
         if evidence[key] is not None:
-            evidence[key] = redact(evidence[key])
+            evidence[key] = clean(evidence[key])
     evidence["error_type"] = evidence["error_type"].strip()
     # Queries and fragments are never part of the route evidence.
     if evidence["endpoint"]:

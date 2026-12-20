@@ -175,3 +175,21 @@ Loghub data and unchanged Drain3 thresholds.
 Both quick runs accepted all 3,573 events and produced 118 incidents for
 123 true templates. Reproduce with `benchmarks/feasibility/run.sh --skip-load`
 and `backend/.venv/bin/python benchmarks/feasibility/heldout_eval.py`.
+
+## Redaction v2
+
+Compared `9196e1e` with HMAC redaction using the same Loghub 2k datasets
+and Drain3 thresholds. Run `benchmarks/feasibility/run.sh --skip-load` and
+`backend/.venv/bin/python benchmarks/feasibility/heldout_eval.py`.
+
+| Metric | Before | After |
+| --- | ---: | ---: |
+| Messages containing raw IPv4 after redaction | 765 / 3,573 (21.4%) | 0 / 3,573 (0%) |
+| Quick grouping accuracy | 0.993000 | 0.993000 |
+| All lines, mean of 7 tuned systems | 0.867857 | 0.867857 |
+| All lines, mean of 9 unseen systems | 0.812778 | 0.812778 |
+
+Both quick runs accepted all 3,573 events and produced 118 incidents for
+123 true templates. The offline partition matched the API. The audit in
+`ingest_eval.py` searches message text for dotted IPv4 addresses. Separate
+tests exercise IPv6, other token formats and redaction across stored fields.

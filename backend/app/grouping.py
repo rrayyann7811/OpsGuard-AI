@@ -69,7 +69,15 @@ def ipv6(match):
     return "<host>" if "]:" in value else "<ip>"
 
 
+def normalize_tokens(value):
+    return re.sub(r"<(ip|mac|jwt|aws|api|email|card):[0-9a-f]{6,64}>", r"<\1>", value)
+
+
 def mask(message):
+    message = normalize_tokens(message)
+    message = re.sub(r"blk_-?<card>", "<blk>", message, flags=re.I)
+    # Preserve the existing host:port and long numeric ID template categories.
+    message = message.replace("<ip>:<port>", "<host>").replace("<card>", "<hex>")
     message = IPV6.sub(ipv6, message)
     for pattern, token in MASKS:
         message = re.sub(pattern, token, message, flags=re.I)
@@ -77,7 +85,7 @@ def mask(message):
 
 
 def top_frame(stack):
-    frames = (stack or "").splitlines()
+    frames = normalize_tokens(stack or "").splitlines()
     lines = frames[1:] if len(frames) > 1 else frames
     frame = next((line.strip() for line in lines if "node:internal" not in line and "node_modules" not in line), "")
     frame = re.sub(r":\d+(?::\d+)?", "", frame)
@@ -135,8 +143,8 @@ class Grouping:
                 # A failed snapshot must not leave an unsaved cluster in use.
                 del self.miners[service]
                 raise
-        endpoint = re.sub(rf"(?<=/)(?:\d+|{UUID})(?=/|$)", "<id>", event.get("endpoint") or "", flags=re.I)
-        fields = [service, event["error_type"].casefold(), result["cluster_id"],
+        endpoint = re.sub(rf"(?<=/)(?:\d+|{UUID})(?=/|$)", "<id>", normalize_tokens(event.get("endpoint") or ""), flags=re.I)
+        fields = [service, normalize_tokens(event["error_type"]).casefold(), result["cluster_id"],
                   endpoint, top_frame(event.get("stack_trace"))]
         if epoch:  # Preserve the exact pre-epoch signature for old snapshots.
             fields.append(epoch)

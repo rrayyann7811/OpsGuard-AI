@@ -14,6 +14,8 @@ services:
         value: 3.14.10
       - key: ENVIRONMENT
         value: production
+      - key: REDACTION_SALT
+        sync: false
       - key: AGENT_EXECUTION_ENABLED
         value: "false"
       - key: AGENT_MANAGED_ENABLED

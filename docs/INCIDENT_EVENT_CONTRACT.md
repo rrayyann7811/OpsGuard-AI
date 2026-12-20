@@ -144,7 +144,28 @@ The Phase 2 envelope and [`services/incident-event.schema.json`](../services/inc
 
 FastAPI operational limits supplement the original schema: request body at most 32 KiB, bounded strings/duration, nonblank classification/message, UUID v4 identities. Current producers meet them. Extras and malformed input return 422 without echoing submitted values; oversized bodies return 413. HTTP authentication uses `Authorization: Bearer <INCIDENT_WEBHOOK_TOKEN>`. Empty backend token disables ingestion with 503; missing/wrong credentials return 401.
 
-Before storage, key/value credentials (including quoted values), bearer values, URL userinfo and email addresses are redacted from text; query strings/fragments are removed from endpoints. Do not submit credentials or raw request bodies. Redaction is defense in depth, not a guarantee for every possible secret syntax. Original non-sensitive messages/frames and all event fields are retained in the event metadata JSON. UTC timestamp formatting may be canonicalized without changing the instant.
+### Redaction before grouping and storage
+
+The backend scans messages, error types, stack traces, endpoints and v2
+attribute values. It drops endpoint query strings and fragments after scanning.
+It replaces IPv4 and IPv6 addresses, MAC addresses, JWTs, AWS access key IDs,
+common API tokens, email addresses and Luhn-valid card candidates with typed
+tokens such as `<ip:8ad329ff103beaae>`. Addresses with ports retain a
+`:<port>` marker. A numeric card attribute becomes a string. Generic
+credentials, URL userinfo and unrecognized values under credential keys
+remain suppressed. Never send credentials or raw request bodies.
+
+Each token contains the first 16 hexadecimal characters of HMAC-SHA256 over
+the type and normalized value. Template grouping removes the digest before
+matching messages, frames, routes and error types. Repeated values remain
+correlatable in stored evidence. Treat this as pseudonymous data. Format
+detection can miss secrets and Luhn-valid numeric identifiers can match cards.
+
+Set `REDACTION_SALT` to a strong random secret shared across backend processes
+and restarts within one deployment. Both entry points refuse startup with
+`ENVIRONMENT=production` if it is missing or blank. Development falls back to
+a random per-process key and logs a warning. Rotation changes future tokens.
+Previously stored evidence is unchanged.
 
 Incident severity maps warning → medium, error → high, with 503/504 → critical. Source severity remains intact in each event. A successful webhook delivery never resolves an incident.
 
