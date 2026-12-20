@@ -23,7 +23,7 @@ const historical = [
     ],
     code_context: 'await ledger.recordPayment(payment);',
     http_status: 503,
-    synthetic: true,
+    source: 'synthetic',
   },
   {
     id: 'SYN-PAY-004',
@@ -47,7 +47,7 @@ const historical = [
     ],
     code_context: 'const total_cents = amount_cents + Math.round(amount_cents * 0.02);',
     http_status: 500,
-    synthetic: true,
+    source: 'synthetic',
   },
 ];
 const date = '2026-01-01T12:00:00Z';

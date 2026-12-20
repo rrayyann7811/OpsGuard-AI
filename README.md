@@ -27,7 +27,7 @@ A failure in a distributed application can leave evidence across service logs, r
 | Microservice monitoring | Real health checks, response time, consecutive failures and recovery for user, order and payment services. |
 | Incident ingestion | Authenticated, validated structured events with sanitized request/stack evidence. |
 | Deduplication and persistence | Idempotent event IDs; matching failures increment occurrences; SQLite survives backend restart. |
-| Historical incident search | Local Sentence Transformers embeddings and embedded Qdrant over 24 attributed synthetic historical incidents. Full retrieval passed Phase 5.13; the two final owner queries remain unverified. |
+| Historical incident search | [BM25 and local embeddings](docs/RAG_PIPELINE.md) over 24 bundled synthetic incidents and operator-imported postmortems. |
 | Investigation lifecycle | Persistent queued/running/completed/failed/cancelled states, bounded sequential execution, restart recovery and explicit authorization. |
 | Structured reports and citations | Schema and evidence-provenance validation; advisory remediation, uncertainty and source references. Deterministic TEST DOUBLE integration passed; this does not establish AI diagnosis accuracy. |
 | Dashboard analytics | Stored incident/event counts, severity, service summaries and investigation outcomes. No fabricated uptime or production traffic. |

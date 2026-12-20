@@ -18,7 +18,8 @@ temporary SQLite database.
   redaction audit. The ingestion report omits the `load` field.
 - `benchmarks/feasibility/run.sh` also replays all 32,000 lines at three concurrency
   levels, runs publisher storms at 300 and 1,000 errors/s and evaluates postmortem schema
-  fit and TF-IDF retrieval. Allow several minutes.
+  fit and TF-IDF retrieval through in-memory Qdrant. Allow several minutes.
+- Install `backend/requirements-rag.lock.txt` for MiniLM and hybrid. See [the three-mode commands and held-out protocol](../../docs/BENCHMARKS.md#public-postmortem-retrieval).
 
 See the [grouping baseline](../../docs/BENCHMARKS.md). To test both ingestion
 modes without downloading data, run `backend/.venv/bin/python -m pytest benchmarks/feasibility -q`.

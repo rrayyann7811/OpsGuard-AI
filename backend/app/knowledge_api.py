@@ -6,8 +6,6 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy.orm import Session
 from app.database import get_db
 from app.incidents import Severity, find, redact
-from app.models import Service as RegisteredService
-from app.service_catalog import ServiceName as Service
 from app.knowledge_documents import normalize
 
 router = APIRouter(prefix="/api/knowledge", tags=["Historical knowledge"])
@@ -22,10 +20,10 @@ def get_store(request: Request):
 class SearchOptions(BaseModel):
     model_config = ConfigDict(extra="forbid")
     top_k: int = Field(3, strict=True, ge=1, le=10)
-    service: Service | None = None
+    service: str | None = None
     severity: Severity | None = None
-    min_score: float = Field(.25, ge=-1, le=1, allow_inf_nan=False)
-    ranking: Literal["semantic"] = "semantic"
+    min_score: float | None = Field(None, ge=-1, le=1, allow_inf_nan=False)
+    ranking: Literal["semantic", "hybrid"] = "hybrid"
 
 
 class SearchInput(SearchOptions):
@@ -44,7 +42,7 @@ def run_search(store, query, options):
         results = store.search(query, **options.model_dump())
         return {"items":results, "total":len(results), "ranking":options.ranking,
                 "duration_ms":round((perf_counter() - started)*1000, 2),
-                "notice":"Synthetic historical evidence, not a verified root cause for the current incident."}
+                "notice":"Historical evidence, not a verified root cause for the current incident."}
     except Exception:
         raise HTTPException(503, "Historical retrieval unavailable. Check the local model and Qdrant configuration.") from None
 
@@ -55,7 +53,7 @@ def status(store=Depends(get_store)):
 
 
 @router.get("/incidents")
-def documents(page: int=Query(1, ge=1), page_size: int=Query(12, ge=1, le=100), service: Service | None=None, severity: Severity | None=None, store=Depends(get_store)):
+def documents(page: int=Query(1, ge=1), page_size: int=Query(12, ge=1, le=100), service: str | None=None, severity: Severity | None=None, store=Depends(get_store)):
     try:
         docs = store.documents(service, severity)
     except Exception:
@@ -75,9 +73,7 @@ def document(document_id: str, store=Depends(get_store)):
 
 
 @router.post("/search")
-def search(body: SearchInput, store=Depends(get_store), db: Session=Depends(get_db)):
-    if body.service and not db.get(RegisteredService, body.service):
-        raise HTTPException(422, "Service is not registered")
+def search(body: SearchInput, store=Depends(get_store)):
     return run_search(store, body.query, SearchOptions(**body.model_dump(exclude={"query"})))
 
 

@@ -3,13 +3,14 @@
 ## Architecture and truth boundaries
 
 ```text
-Versioned synthetic historical JSON (source documents)
+Historical JSON, Markdown reports or attributed postmortem lists
  → Pydantic validation, normalization and redaction
  → structured document text
  → tokenizer-aware chunks only when necessary
  → local Sentence Transformers CPU embeddings
  → dedicated Qdrant collection (cosine distance)
  → query embedding / metadata filters / actual Qdrant scores
+ → document-level BM25 and reciprocal rank fusion by default
  → ranked, deduplicated historical sources
  → FastAPI → Next.js Historical Knowledge and incident evidence dialog
 
@@ -56,7 +57,49 @@ Qdrant URLs must be HTTP(S) without embedded credentials/query. An existing coll
 
 ## Dataset and processing
 
-Each record includes id, title, service_name, symptoms, error_type, error_message, root_cause, resolution, technology, severity, incident_date, source_ref, runbook, code_context, http_status and `synthetic: true`. IDs follow SYN-USR/ORD/PAY-NNN. Input fields and lengths are validated, unknown fields rejected, and duplicate source IDs rejected before indexing starts. Text is Unicode-normalized, whitespace-normalized and redacted using the existing credential redaction boundary. No raw incident request bodies are indexed.
+The bundled 24 records now use `source: synthetic`. For older JSON replace
+`synthetic: true` with that field and rerun `index`. Text preparation uses a
+new model key (`text-v2`), so rebuild the local index and reimport any
+additional sources before restarting the API. Existing point IDs are stable.
+
+Each record needs an ID matching `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`,
+a title, free-text service name, source reference, symptoms and at least
+one of root cause or summary. Source is one of `synthetic`, `real`, `imported`
+or `resolved_incident`. The optional category defaults to `unknown` and can
+also be config, hardware, database, time, conflict, code, dependency,
+capacity or network. HTTP(S) URL, error type and message, HTTP status,
+resolution, runbook, code context, severity and date can be absent.
+Technology defaults to an empty list. The per-input limit is
+`KNOWLEDGE_MAX_DOCUMENTS` (50,000). This is a validation limit, not a
+measured capacity guarantee.
+
+### Import reports
+
+From `backend/`, install the RAG requirements and use the following commands.
+
+```sh
+.venv/bin/python -m app.knowledge_cli import-markdown reports/ --dry-run
+.venv/bin/python -m app.knowledge_cli import-list ../benchmarks/feasibility/data/post-mortems.md --dry-run
+```
+
+Remove `--dry-run` to index locally. Both commands report valid and invalid
+counts with entry numbers and error types. Empty, duplicate-ID or invalid
+inputs fail before writing. Dry-run requires no model or Qdrant. Text passes
+through Unicode normalization and app redaction before indexing. Review
+sensitive sources locally because pattern matching can miss secrets.
+
+Markdown accepts one file or recursively reads `*.md`. Optional YAML front
+matter between `---` lines can set schema fields. By default the first H1
+or filename supplies the title, the body supplies symptoms and summary,
+service is unknown and source is imported. The relative filename supplies
+the reference and determines the default ID. Supply explicit unique IDs when
+importing separate directories with overlapping names.
+
+Lists use `[Company](https://example.org/report). Summary` under category
+headings such as `## Config Errors`. These entries use source real, company
+as service, a URL-derived ID and the summary as symptoms. The importer
+does not fetch links. Category, URL and source metadata stay outside the
+retrieval text.
 
 Preparation retains structured symptoms/error/cause/resolution/steps/technology/code context. Source metadata is retained in the payload. Short records stay as one chunk; all 24 current records fit one chunk each. Longer documents use tokenizer boundaries below the 256-token model budget, with 24-token overlap. Point UUIDs are deterministic from source ID and chunk number. A hash includes source content, model commit, dimension and text preparation version. Unchanged sources skip embedding and upsert entirely.
 
@@ -88,21 +131,53 @@ With Docker available, optionally run a loopback-bound Qdrant server and configu
 | GET | /api/knowledge/status | Collection/mode/counts/model configuration/load state/indexing timestamp |
 | GET | /api/knowledge/incidents | Paginated indexed sources; service/severity filters |
 | GET | /api/knowledge/incidents/{id} | Full attributed historical source |
-| POST | /api/knowledge/search | Validated query, top_k 1–10, service/severity, min_score -1–1, semantic ranking |
+| POST | /api/knowledge/search | Validated query, top_k 1–10, service/severity, optional min_score -1–1, hybrid or semantic ranking |
 | POST | /api/knowledge/similar/{operational-incident-id} | Read existing SQLite evidence and retrieve history; never changes the incident |
 
 ```sh
 curl -s http://127.0.0.1:8000/api/knowledge/status
 curl -s 'http://127.0.0.1:8000/api/knowledge/incidents?page=1&page_size=6&service=payment-service'
 curl -s http://127.0.0.1:8000/api/knowledge/incidents/SYN-PAY-004
-curl -s -X POST http://127.0.0.1:8000/api/knowledge/search -H 'Content-Type: application/json' -d '{"query":"Payment fee subtracted instead of added", "service":"payment-service", "top_k":3, "min_score":0.3}'
+curl -s -X POST http://127.0.0.1:8000/api/knowledge/search -H 'Content-Type: application/json' -d '{"query":"Payment fee subtracted instead of added", "service":"payment-service", "top_k":3, "ranking":"hybrid"}'
 # Replace with a real operational ID; body may be {}:
 curl -s -X POST http://127.0.0.1:8000/api/knowledge/similar/ACTUAL-INCIDENT-UUID -H 'Content-Type: application/json' -d '{}'
 ```
 
-Responses include actual cosine similarity, separate rank_score, matched_chunk, full historical source, source_ref, timing, ranking method and an evidence disclaimer. No-match is a successful response with items=[]; invalid payloads return 422, missing sources/incidents 404, and Qdrant/model failures 503. Query size is capped at 6000 characters and existing 32 KiB body limits apply. Long queries embed all token-bounded chunks and normalize their average vector; noisy stack traces can dilute that pooled representation. Service/severity filters run in Qdrant before scoring. Candidate chunks are collapsed to their highest-scoring source and sources sorted by actual scores. At most 100 candidates are considered, sufficient for this dataset but not a scale guarantee.
+Responses include actual cosine similarity, separate rank_score, matched_chunk, full historical source, source_ref, timing, ranking method and an evidence disclaimer. No-match is a successful response with items=[]; invalid payloads return 422, missing sources/incidents 404, and Qdrant/model failures 503. Query size is capped at 6000 characters and existing 32 KiB body limits apply. Long queries embed all token-bounded chunks and normalize their average vector; noisy stack traces can dilute that pooled representation. Service/severity filters run in Qdrant before scoring. Candidate chunks are collapsed to their highest-scoring source and sources sorted by actual scores. Each ranked list contributes up to 100 candidates.
 
-The UI uses threshold 0.3; API defaults are 0.25 unless supplied. Similarity scores are not probabilities. A minimum score cannot guarantee relevance. See [evaluation](RAG_EVALUATION.md). The experimental hybrid heuristic showed no measured quality gain and is available only to the evaluation code, not the public API/UI. Semantic-only remains the supported ranking.
+`ranking="hybrid"` is the API and UI default. Positive BM25 results and
+dense results independently contribute `1 / (60 + rank)` to each document,
+starting at rank one. A match outside the dense window can still enter via
+BM25. Its best chunk supplies the reported cosine. `ranking="semantic"`
+uses cosine alone. The optional `min_score` applies to the final rank score.
+Defaults are `KNOWLEDGE_HYBRID_MIN_SCORE=0.016` (RRF) and
+`KNOWLEDGE_SEMANTIC_MIN_SCORE=0.25` (cosine). Hybrid also requires every candidate, including BM25-only matches, to
+meet the configured semantic minimum on its best chunk. Overriding
+`min_score` for hybrid changes only the fusion cutoff. Results retain
+fusion order after filtering and can be empty.
+
+In server mode the indexing CLI creates a datetime payload index on
+`indexed_at`. Run the index command once for existing server collections
+before hybrid searches. Each search checks the active point count and
+latest active timestamp for the collection and model. A count or timestamp
+change invalidates cached BM25 results. The process keeps up to four
+BM25 indexes for different versions and service/severity filters.
+
+### Threshold calibration
+
+From the root, use an indexed collection and a JSON array such as
+`[{"query":"fee subtracted","relevant_ids":["SYN-PAY-004"],"service":"payment-service"}]`.
+Service is optional. An empty list of relevant IDs labels a no-match query.
+
+```sh
+backend/.venv/bin/python scripts/calibrate-retrieval.py labels.json --ranking hybrid
+backend/.venv/bin/python scripts/calibrate-retrieval.py labels.json --ranking semantic
+```
+
+The script reports mean precision@3 and recall@3 over positive queries and
+no-match accuracy over negative queries. It suggests the highest threshold
+maximizing their sum without changing settings. Reserve independent queries
+for testing. See [held-out results](BENCHMARKS.md#public-postmortem-retrieval).
 
 ## Security and testing
 
