@@ -76,3 +76,6 @@ Thumbs.db
 
 *.drain
 *.db.templates/
+
+/datasets/generated/
+!/datasets/sample/*.jsonl

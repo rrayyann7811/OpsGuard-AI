@@ -366,3 +366,40 @@ test("entry points reject unsafe fault settings and invalid ports", () => {
     }
   }
 });
+
+test("window controls require development injection and authorization", async (t) => {
+  const env = {
+    NODE_ENV: "development",
+    ENABLE_FAULT_INJECTION: "true",
+    FAULT_CONTROL_TOKEN: "test-only",
+  };
+  const control = (base, name, token = env.FAULT_CONTROL_TOKEN) =>
+    fetch(base + "/simulate/window/" + name, {
+      method: "POST",
+      headers: { authorization: "Bearer " + token },
+    });
+  const disabled = await fixture(t, "user-service", {
+    env: { ...env, ENABLE_FAULT_INJECTION: "false" },
+  });
+  assert.equal((await control(disabled.base, "db_down")).status, 404);
+  const { base, request } = await fixture(t, "payment-service", { env });
+  assert.equal((await control(base, "db_down", "bad")).status, 403);
+  assert.equal((await control(base, "invalid")).status, 400);
+  const quote = () => request("/quote", { amount_cents: 100 });
+  for (const [name, type] of Object.entries({
+    db_down: "DatabaseConnectionError",
+    bad_config_deploy: "ConfigurationError",
+    memory_leak: "MemoryLimit",
+    dependency_5xx: "UpstreamError",
+    expired_credentials: "AuthenticationError",
+    cpu_saturation: "CpuLimit",
+    clock_skew: "ClockError",
+  })) {
+    assert.equal((await control(base, name)).status, 200);
+    if (name === "memory_leak")
+      for (let i = 0; i < 3; i++) assert.equal((await quote()).status, 200);
+    assert.equal((await quote()).body.error.type, type);
+    assert.equal((await control(base, "off")).status, 200);
+    assert.equal((await quote()).body.data.total_cents, 102);
+  }
+});

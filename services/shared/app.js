@@ -156,9 +156,50 @@ export function createApp(
       data: { service, status: "healthy", publisher: queue?.counters },
     }),
   );
+  const injecting =
+    env.NODE_ENV === "development" && env.ENABLE_FAULT_INJECTION === "true";
+  if (injecting && env.FAULT_CONTROL_TOKEN) {
+    const faults = new Map([
+      ["db_down", ["DatabaseConnectionError", "Record store unavailable"]],
+      ["bad_config_deploy", ["ConfigurationError", "Invalid fee configuration"]],
+      ["dependency_5xx", ["UpstreamError", "Identity provider returned HTTP 502"]],
+      ["expired_credentials", ["AuthenticationError", "Provider credentials expired"]],
+      ["clock_skew", ["ClockError", "Signature timestamp outside allowed window"]],
+      ["memory_leak", ["MemoryLimit", "Record cache exceeded memory budget"]],
+      ["cpu_saturation", ["CpuLimit", "Request exceeded compute budget"]],
+    ]);
+    let active = null;
+    const retained = [];
+    app.post("/simulate/window/:name", (req, res) => {
+      if (req.get("authorization") !== `Bearer ${env.FAULT_CONTROL_TOKEN}`)
+        return res.sendStatus(403);
+      const name = req.params.name;
+      if (name !== "off" && !faults.has(name)) return res.sendStatus(400);
+      retained.length = 0;
+      active = faults.get(name);
+      res.json({ timestamp: new Date().toISOString() });
+    });
+    app.use((req, res, next) => {
+      if (!active || req.path.startsWith("/simulate/")) return next();
+      const [type, message] = active;
+      if (type === "MemoryLimit" && retained.length < 8) {
+        retained.push(Buffer.alloc(512 * 1024, 1));
+        if (retained.length < 4) return next();
+      }
+      if (type === "CpuLimit") {
+        const deadline = performance.now() + 85;
+        while (performance.now() < deadline) {
+          // Bounded event-loop contention on this development process only.
+        }
+      }
+      next(new ServiceError(503, type, message));
+    });
+  }
   const ok = (res, data, status = 200) =>
     res.status(status).json({ success: true, data });
   const save = (data, res) => {
+    if (records.size >= 1000 && injecting && env.FAULT_CONTROL_TOKEN)
+      records.delete(records.keys().next().value);
     if (records.size >= 1000)
       fail(503, "CapacityExceeded", "Local record capacity reached");
     const record = { id: randomUUID(), ...data };
@@ -192,6 +233,13 @@ export function createApp(
     });
   }
   if (service === "order-service") {
+    // Short backoff prevents a failing dependency from being hammered.
+    let retryAfter = 0;
+    const unavailable = (message) => {
+      if (injecting && env.FAULT_CONTROL_TOKEN)
+        retryAfter = performance.now() + 400;
+      fail(503, "DependencyUnavailable", message);
+    };
     app.get("/orders/:id", retrieve);
     app.post("/orders", async (req, res) => {
       const { user_id, amount_cents } = req.body ?? {};
@@ -201,6 +249,8 @@ export function createApp(
           "ValidationError",
           "Valid user_id and positive integer amount_cents are required",
         );
+      if (performance.now() < retryAfter)
+        fail(503, "DependencyBackoff", "Checkout temporarily suspended");
       if (env.USER_SERVICE_URL) {
         let response;
         try {
@@ -212,12 +262,27 @@ export function createApp(
             { signal: AbortSignal.timeout(1000) },
           );
         } catch {
-          fail(503, "DependencyUnavailable", "User service unavailable");
+          unavailable("User service unavailable");
         }
         if (response.status === 404)
           fail(422, "UnknownUser", "User does not exist");
         if (!response.ok)
-          fail(503, "DependencyUnavailable", "User service rejected lookup");
+          unavailable("User service rejected lookup");
+      }
+      if (env.PAYMENT_QUOTE_URL) {
+        try {
+          const response = await fetcher(env.PAYMENT_QUOTE_URL, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ amount_cents }),
+            signal: AbortSignal.timeout(1000),
+            redirect: "error",
+          });
+          await response.arrayBuffer();
+          if (!response.ok) throw new Error();
+        } catch {
+          unavailable("Payment quote unavailable");
+        }
       }
       save({ user_id, amount_cents, status: "created" }, res);
     });
@@ -236,6 +301,9 @@ export function createApp(
     return actual;
   };
   if (service === "payment-service") {
+    app.post("/quote", (req, res) =>
+      ok(res, { total_cents: calculate(req.body?.amount_cents) }),
+    );
     app.get("/payments/:id", retrieve);
     app.post("/payments", async (req, res) => {
       const { order_id, amount_cents } = req.body ?? {};
@@ -268,7 +336,7 @@ export function createApp(
   }
   let memoryBusy = false;
   app.post("/simulate/:scenario", async (req, res) => {
-    if (env.NODE_ENV !== "development" || env.ENABLE_FAULT_INJECTION !== "true")
+    if (!injecting)
       fail(
         403,
         "FaultInjectionDisabled",
