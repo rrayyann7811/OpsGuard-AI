@@ -502,3 +502,42 @@ def test_duplicate_delivery_does_not_register_another_service(api):
     assert response.status_code == 202
     assert post(client, second)["duplicate"]
     assert "discarded" not in {item["service_name"] for item in client.get("/api/services").json()["items"]}
+
+
+def test_batch_recovers_good_events_after_rollback(api, caplog):
+    client, factory, _ = api
+    events = [event() for _ in range(50)]
+    bad = events[24]
+    bad["error_message"] = "private-payload"
+    with factory.begin() as db:
+        db.connection().exec_driver_sql(f"""
+            CREATE TRIGGER reject_one BEFORE INSERT ON incident_events
+            WHEN NEW.event_id = '{bad["event_id"]}'
+            BEGIN SELECT RAISE(ABORT, 'private-error'); END
+        """)
+    ingest = app.state.ingest
+    with patch.object(ingest, "write", wraps=ingest.write) as write:
+        response = client.post("/api/incidents/events/batch", headers=HEADERS, json=events)
+        assert response.status_code == 202
+        client.portal.call(asyncio.wait_for, ingest.queue.join(), 5)
+        assert [len(call.args[0]) for call in write.call_args_list] == [50] + [1] * 50
+    with factory() as db:
+        assert set(db.scalars(select(IncidentEvent.event_id))) == {
+            item["event_id"] for item in events if item is not bad
+        }
+        assert db.scalar(select(Incident.occurrence_count)) == 49
+    assert (ingest.written, ingest.dropped) == (49, 1)
+    assert bad["event_id"] in caplog.text
+    assert "private-" not in caplog.text and events[0]["event_id"] not in caplog.text
+
+
+def test_batch_byte_boundary(api):
+    import json
+    client, _, settings = api
+    assert settings.ingest_batch_max_bytes == 2 * 1024 * 1024
+    body = json.dumps([event()]).encode().ljust(settings.ingest_batch_max_bytes)
+    url = "/api/incidents/events/batch"
+    headers = {**HEADERS, "Content-Type": "application/json"}
+    assert client.post(url, headers=headers, content=body).status_code == 202
+    assert client.post(url, headers=headers, content=body + b" ").status_code == 413
+    assert app.state.ingest.accepted == 1

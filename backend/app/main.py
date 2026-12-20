@@ -63,7 +63,7 @@ app = FastAPI(title=settings.app_name, version="0.1.0", description="Persistent 
 app.include_router(router)
 app.include_router(knowledge_router)
 app.include_router(investigation_router)
-app.add_middleware(BodyLimit)
+app.add_middleware(BodyLimit, batch_limit=settings.ingest_batch_max_bytes)
 app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins, allow_credentials=False, allow_methods=["GET", "PATCH", "POST"], allow_headers=["Accept", "Content-Type", "Authorization"])
 
 

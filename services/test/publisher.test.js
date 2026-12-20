@@ -319,3 +319,16 @@ test("a completed request frees capacity before its caller resumes", async () =>
   assert.equal(await send({ ...event, event_id: crypto.randomUUID() }), true);
   assert.equal(send.counters.dropped, 0);
 });
+
+test("masking distinguishes numeric fields and packages from hosts", () => {
+  assert.equal(
+    maskedMessage(
+      "status:500 retry:3 worker:3 com.google.common.io com.example.app",
+    ),
+    "status:<num> retry:<num> worker:<num> com.google.common.io com.example.app",
+  );
+  assert.equal(
+    maskedMessage("localhost:80 www.google.com proxy.cse.cuhk.edu.hk:5070"),
+    "<host> <host> <host>",
+  );
+});

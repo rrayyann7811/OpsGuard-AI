@@ -1,6 +1,7 @@
 """Process-local admission and serialized, off-event-loop persistence."""
 import asyncio
 import logging
+from collections import deque
 from time import perf_counter
 
 from sqlalchemy.exc import OperationalError, TimeoutError as PoolTimeout
@@ -50,7 +51,7 @@ class IngestQueue:
             if first is None:
                 self.queue.task_done()
                 return
-            batch = [first]
+            batch = deque([first])
             try:
                 deadline = batch[0][2] + self.settings.ingest_batch_max_wait_ms / 1000
                 while len(batch) < self.settings.ingest_batch_size:
@@ -69,25 +70,39 @@ class IngestQueue:
                         except TimeoutError:
                             break
                 started = perf_counter()
-                delay = .1
-                while True:
-                    try:
-                        results = await asyncio.to_thread(self.write, [item[0] for item in batch])
-                        break
-                    except (OperationalError, PoolTimeout):
-                        logger.warning("Database unavailable, retrying %d queued events", len(batch))
-                        await asyncio.sleep(delay)
-                        delay = min(2, delay * 2)
+                await self.process(batch)
                 self.last_batch_ms = round((perf_counter() - started) * 1000, 3)
             except asyncio.CancelledError:
                 logger.error("Shutdown timed out with %d unconfirmed events in flight", len(batch))
                 for item in batch:
                     self.finish(item, None)
                 raise
-            except Exception as exc:
-                # Avoid logging event payloads or SQL parameters.
-                logger.error("Batch rolled back, dropping %d events (%s)", len(batch), type(exc).__name__)
-                results = [None] * len(batch)
+
+    async def persist(self, events):
+        delay = .1
+        while True:
+            try:
+                return await asyncio.to_thread(self.write, events)
+            except (OperationalError, PoolTimeout):
+                logger.warning("Database unavailable, retrying %d queued events", len(events))
+                await asyncio.sleep(delay)
+                delay = min(2, delay * 2)
+
+    async def process(self, batch):
+        try:
+            results = await self.persist([item[0] for item in batch])
+        except Exception:
+            # Isolate failures in fresh transactions, preserving arrival order.
+            # Only outstanding items remain in the deque if shutdown interrupts.
+            while batch:
+                event = batch[0][0]
+                try:
+                    result, = await self.persist([event])
+                except Exception:
+                    logger.error("Dropping event_id=%s", event[0].event_id)
+                    result = None
+                self.finish(batch.popleft(), result)
+        else:
             for item, result in zip(batch, results, strict=True):
                 self.finish(item, result)
 

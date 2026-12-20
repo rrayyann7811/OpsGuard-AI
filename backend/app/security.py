@@ -2,13 +2,14 @@ from starlette.responses import JSONResponse
 
 
 class BodyLimit:
-    def __init__(self, app, limit=32768):
+    def __init__(self, app, batch_limit, limit=32768):
+        self.batch_limit = batch_limit
         self.app, self.limit = app, limit
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http" or scope["method"] not in ("POST", "PATCH"):
             return await self.app(scope, receive, send)
-        limit = 500 * (self.limit + 2) + 32 if scope["path"] == "/api/incidents/events/batch" else self.limit
+        limit = self.batch_limit if scope["path"] == "/api/incidents/events/batch" else self.limit
         chunks, size = [], 0
         while True:
             message = await receive()
