@@ -1,3 +1,4 @@
+import { installRuntime } from "./runtime.js";
 import express from "express";
 import { randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
@@ -158,65 +159,35 @@ export function createApp(
   );
   const injecting =
     env.NODE_ENV === "development" && env.ENABLE_FAULT_INJECTION === "true";
-  if (injecting && env.FAULT_CONTROL_TOKEN) {
-    const faults = new Map([
-      ["db_down", ["DatabaseConnectionError", "Record store unavailable"]],
-      ["bad_config_deploy", ["ConfigurationError", "Invalid fee configuration"]],
-      ["dependency_5xx", ["UpstreamError", "Identity provider returned HTTP 502"]],
-      ["expired_credentials", ["AuthenticationError", "Provider credentials expired"]],
-      ["clock_skew", ["ClockError", "Signature timestamp outside allowed window"]],
-      ["memory_leak", ["MemoryLimit", "Record cache exceeded memory budget"]],
-      ["cpu_saturation", ["CpuLimit", "Request exceeded compute budget"]],
-    ]);
-    let active = null;
-    const retained = [];
-    app.post("/simulate/window/:name", (req, res) => {
-      if (req.get("authorization") !== `Bearer ${env.FAULT_CONTROL_TOKEN}`)
-        return res.sendStatus(403);
-      const name = req.params.name;
-      if (name !== "off" && !faults.has(name)) return res.sendStatus(400);
-      retained.length = 0;
-      active = faults.get(name);
-      res.json({ timestamp: new Date().toISOString() });
-    });
-    app.use((req, res, next) => {
-      if (!active || req.path.startsWith("/simulate/")) return next();
-      const [type, message] = active;
-      if (type === "MemoryLimit" && retained.length < 8) {
-        retained.push(Buffer.alloc(512 * 1024, 1));
-        if (retained.length < 4) return next();
-      }
-      if (type === "CpuLimit") {
-        const deadline = performance.now() + 85;
-        while (performance.now() < deadline) {
-          // Bounded event-loop contention on this development process only.
-        }
-      }
-      next(new ServiceError(503, type, message));
-    });
-  }
+  const store =
+    injecting && env.FAULT_CONTROL_TOKEN && env.STORE_PORT && env.PEER_URL
+      ? installRuntime(app, service, env, fail)
+      : null;
   const ok = (res, data, status = 200) =>
     res.status(status).json({ success: true, data });
-  const save = (data, res) => {
+  const save = async (data, res) => {
     if (records.size >= 1000 && injecting && env.FAULT_CONTROL_TOKEN)
       records.delete(records.keys().next().value);
     if (records.size >= 1000)
       fail(503, "CapacityExceeded", "Local record capacity reached");
     const record = { id: randomUUID(), ...data };
+    if (store) await store(record.id, record);
     records.set(record.id, record);
     ok(res, record, 201);
   };
-  const retrieve = (req, res) => {
+  const retrieve = async (req, res) => {
     if (!validId(req.params.id))
       fail(400, "ValidationError", "Invalid record ID");
-    const record = records.get(req.params.id);
+    const record = store
+      ? await store(req.params.id)
+      : records.get(req.params.id);
     if (!record) fail(404, "NotFound", "Record not found");
     ok(res, record);
   };
   if (service === "user-service") {
     app.get("/users", (_req, res) => ok(res, [...records.values()]));
     app.get("/users/:id", retrieve);
-    app.post("/users", (req, res) => {
+    app.post("/users", async (req, res) => {
       const { name, email } = req.body ?? {};
       if (
         !text(name) ||
@@ -229,7 +200,7 @@ export function createApp(
         [...records.values()].some((user) => user.email === email.toLowerCase())
       )
         fail(409, "DuplicateUser", "User already registered");
-      save({ name: name.trim(), email: email.toLowerCase() }, res);
+      await save({ name: name.trim(), email: email.toLowerCase() }, res);
     });
   }
   if (service === "order-service") {
@@ -238,7 +209,7 @@ export function createApp(
     const unavailable = (message) => {
       if (injecting && env.FAULT_CONTROL_TOKEN)
         retryAfter = performance.now() + 400;
-      fail(503, "DependencyUnavailable", message);
+      fail(503, store ? "GatewayError" : "DependencyUnavailable", message);
     };
     app.get("/orders/:id", retrieve);
     app.post("/orders", async (req, res) => {
@@ -250,7 +221,7 @@ export function createApp(
           "Valid user_id and positive integer amount_cents are required",
         );
       if (performance.now() < retryAfter)
-        fail(503, "DependencyBackoff", "Checkout temporarily suspended");
+        fail(503, "RetryLater", "Checkout temporarily suspended");
       if (env.USER_SERVICE_URL) {
         let response;
         try {
@@ -266,8 +237,7 @@ export function createApp(
         }
         if (response.status === 404)
           fail(422, "UnknownUser", "User does not exist");
-        if (!response.ok)
-          unavailable("User service rejected lookup");
+        if (!response.ok) unavailable("User service rejected lookup");
       }
       if (env.PAYMENT_QUOTE_URL) {
         try {
@@ -284,7 +254,7 @@ export function createApp(
           unavailable("Payment quote unavailable");
         }
       }
-      save({ user_id, amount_cents, status: "created" }, res);
+      await save({ user_id, amount_cents, status: "created" }, res);
     });
   }
   const calculate = (amount, regression = false) => {
@@ -321,17 +291,28 @@ export function createApp(
             { signal: AbortSignal.timeout(1000) },
           );
         } catch {
-          fail(503, "DependencyUnavailable", "Order service unavailable");
+          fail(
+            503,
+            store ? "GatewayError" : "DependencyUnavailable",
+            "Order service unavailable",
+          );
         }
         if (response.status === 404)
           fail(422, "UnknownOrder", "Order does not exist");
         if (!response.ok)
-          fail(503, "DependencyUnavailable", "Order service rejected lookup");
+          fail(
+            503,
+            store ? "GatewayError" : "DependencyUnavailable",
+            "Order service rejected lookup",
+          );
         const order = await response.json();
         if (order.data?.amount_cents !== amount_cents)
           fail(422, "AmountMismatch", "Payment amount does not match order");
       }
-      save({ order_id, amount_cents, total_cents, status: "processed" }, res);
+      await save(
+        { order_id, amount_cents, total_cents, status: "processed" },
+        res,
+      );
     });
   }
   let memoryBusy = false;

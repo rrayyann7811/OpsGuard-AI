@@ -1,4 +1,5 @@
 import asyncio
+import json
 from datetime import datetime, timezone
 from random import Random
 
@@ -35,6 +36,9 @@ class Proxy:
                 asyncio.create_task(self.pipe(incoming, writer, 0)),
             ]
             await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        except ConnectionError:
+            # The upstream can be restarting. Closing the client propagates failure.
+            return
         finally:
             self.clients.remove(writer)
             writer.close()
@@ -51,3 +55,37 @@ class Proxy:
                 await asyncio.sleep(latency)
             writer.write(data)
             await writer.drain()
+
+
+class RecordStore:
+    def __init__(self):
+        self.records = {}
+        self.unavailable = None
+
+    async def connect(self, reader, writer):
+        try:
+            line = await reader.readline()
+            if not line:
+                return
+            request = json.loads(line)
+            service = request["service"]
+            if request["delayed"]:
+                await asyncio.sleep(0.5)
+            records = self.records.setdefault(service, {})
+            key = request["id"]
+            if key == "policy":
+                if self.unavailable == service:
+                    return
+                result = {"allowed": True}
+            else:
+                if "value" in request:
+                    records[key] = request["value"]
+                    if len(records) > 1000:
+                        del records[next(iter(records))]
+                result = records.get(key)
+            writer.write(json.dumps(result).encode() + b"\n")
+            await writer.drain()
+        except ConnectionError:
+            pass
+        finally:
+            writer.close()

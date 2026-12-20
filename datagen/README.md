@@ -12,30 +12,35 @@ Run one checkout failure, the ten-run verification batch, or a larger batch.
 
 ```sh
 backend/.venv/bin/python datagen/run_scenario.py --scenario db_down --duration 5 --seed 42
-backend/.venv/bin/python datagen/run_batch.py --runs 10 --duration 120 --seed 42 --jobs 5
-backend/.venv/bin/python datagen/run_batch.py --runs 100 --duration 120 --seed 1000
+backend/.venv/bin/python datagen/run_batch.py --runs 10 --duration 120 --seed 42 --jobs 5 --output datasets/generated/verification-42
+backend/.venv/bin/python datagen/leakage_check.py datasets/generated/verification-42
+backend/.venv/bin/python datagen/run_batch.py --runs 100 --duration 120 --seed 1000 --output datasets/generated/training-1000
 ```
 
 The default is one run at a time. **100 runs at 120 seconds take 3 h 20 min of traffic**, plus startup, flushing and export for each run. Budget roughly 3½ hours. Five concurrent stacks need at least 40 minutes and start 20 child processes. Use sequential runs for less interference. The minimum duration is three seconds. Prefer 120 seconds for training.
 
-Each run binds ephemeral loopback ports, creates a temporary SQLite database, seeds six buyers and drives browser-like visits with a varying arrival rate. About 30% read profiles. The rest place orders and 80% of successful orders proceed to payment. Orders look up users through the TCP proxy and request payment quotes. Payment checks the order before recording a charge. A failed checkout dependency triggers 400 ms of backoff, so order errors can outnumber errors at the cause. Each service keeps its latest 1,000 records in this mode.
+Each run binds ephemeral loopback ports, creates a temporary SQLite database, seeds six buyers and drives browser-like visits with a varying arrival rate. About 30% read profiles. The rest place orders and 80% of successful orders proceed to payment. Orders look up users and request payment quotes. Payment checks the order before recording a charge. A failed checkout dependency triggers 400 ms of backoff, so order errors can outnumber errors at the cause. Each service keeps its latest 1,000 records in this mode.
 
-The seed controls traffic choices and fault timing. Start falls between 18% and 32% of the run, with a fault lasting 35% to 48%. Labels use actual UTC switch times. IDs, scheduling and measured latencies vary. Batches shuffle roughly one baseline per five runs and sample faults without replacement until the fault list is exhausted. Seeds increment from the given seed. Each success appends to `datasets/generated/index.csv` in completion order. Single runs print their label and leave the batch index alone.
+Each business request asks a peer to authorize the transaction. User calls order, order calls payment, and payment calls user. The receiver checks a signed timestamp, currency and a policy stored alongside records in a local TCP store. The store survives service restarts. Each service can be the target of every fault.
+
+Every run includes malformed client requests at jittered intervals (one per 15 seconds) and occasional delayed store reads (one per 30 seconds). These can overlap the fault. The noise uses a separate random stream and carries no labels.
+
+The seed controls target selection, traffic choices and fault timing. Start falls between 18% and 32% of the run, with a fault lasting 35% to 48%. Labels use actual UTC switch times. IDs, scheduling and measured latencies vary. Batches shuffle roughly one baseline per five runs and sample faults without replacement until the fault list is exhausted. Seeds increment from the given seed. Each success appends to `datasets/generated/index.csv` in completion order. Use a fresh --output directory to isolate a batch from older data. Single runs print their label and leave the batch index alone.
 
 | Scenario | Injection |
 | --- | --- |
-| baseline | No fault |
-| db_down | Payment record store unavailable |
-| slow_dependency | 1.2 s user lookup delay exceeds the 1 s deadline |
-| network_partition | Close and reject order-to-user connections |
-| bad_config_deploy | Invalid payment fee settings |
-| memory_leak | User cache retains 512 KiB per call up to 4 MiB and rejects requests from 2 MiB |
-| dependency_5xx | User identity provider failure |
-| cpu_saturation | User worker spends 85 ms per request in a bounded busy loop and rejects it |
-| expired_credentials | Payment provider authentication failure |
-| clock_skew | Payment signature time check failure |
+| baseline | Background traffic and noise only |
+| db_down | Partition the target’s TCP connection to the record store |
+| slow_dependency | Delay inbound service calls by 1.2 seconds |
+| network_partition | Close and reject inbound peer connections |
+| bad_config_deploy | Change the sender currency from USD to US, causing validation failures at the receiver |
+| memory_leak | Retain and scan a growing buffer cache. A 32 MiB watchdog exits the process and the runner restarts it |
+| dependency_5xx | Interrupt policy reads at the provider so peers receive 503s |
+| cpu_saturation | Increase work per authorization on a single worker thread until callers exceed their 350 ms deadline |
+| expired_credentials | Rotate the receiver’s signing key while the sender continues using its existing key |
+| clock_skew | Advance only the sender’s signed timestamp by two minutes, outside the receiver’s 30-second tolerance |
 
-Database, provider, configuration and clock failures use controlled service errors. They leave host settings, real credentials and external systems untouched. The TCP proxy also supports seeded connection drops via `set_fault(drops=0.25)`. Call `set_fault()` to restore forwarding.
+The TCP proxy also supports seeded connection drops via `set_fault(drops=0.25)`. Call `set_fault()` to restore forwarding.
 
 See the [data contract](../docs/DATAGEN.md) and [five-second sample](../datasets/sample/). To verify locally, including loopback tests, run
 
@@ -45,4 +50,4 @@ node services/shared/labels.cjs < datasets/sample/labels.json
 backend/.venv/bin/python -m pytest datagen -q
 ```
 
-A run with unexpected baseline events or no events under a fault fails before publishing labels or adding an index row. Incomplete directories can be identified by the missing labels.json.
+The runner checks event and incident error types and messages for leaked labels before publishing labels.json. The checker also accepts an individual run directory. For a batch it scores the three rules described in the data contract.

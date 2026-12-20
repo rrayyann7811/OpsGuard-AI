@@ -16,23 +16,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import httpx
-from proxy import HOST, Proxy
+from scenarios import USER, ORDER, PAYMENT, SERVICES, SCENARIOS, target_for
+from leakage_check import check_directory, rows
+from proxy import HOST, Proxy, RecordStore, now
 
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / "datasets/generated"
-USER, ORDER, PAYMENT = SERVICES = ("user-service", "order-service", "payment-service")
-SCENARIOS = {
-    "baseline": ("none", None, None),
-    "db_down": ("database", PAYMENT, "record-store"),
-    "slow_dependency": ("dependency", USER, "lookup-link"),
-    "network_partition": ("network", USER, "lookup-link"),
-    "bad_config_deploy": ("config", PAYMENT, "fee-config"),
-    "memory_leak": ("code", USER, "record-cache"),
-    "dependency_5xx": ("dependency", USER, "identity-provider"),
-    "cpu_saturation": ("capacity", USER, "request-worker"),
-    "expired_credentials": ("config", PAYMENT, "provider-auth"),
-    "clock_skew": ("time", PAYMENT, "signature-clock"),
-}
 
 
 def url(port):
@@ -68,6 +57,13 @@ async def workload(client, urls, users, duration, rng):
     start = loop.time()
 
     async def visit():
+        try:
+            await checkout()
+        except httpx.TransportError:
+            # During a restart, direct traffic can lose its connection.
+            return
+
+    async def checkout():
         user = rng.choice(users)
         if rng.random() < 0.3:
             await client.get(urls[USER] + "/users/" + user)
@@ -89,36 +85,73 @@ async def workload(client, urls, users, duration, rng):
             await asyncio.sleep(min(duration - elapsed, rng.uniform(0.4, 1.6) / rate))
 
 
-async def inject(client, urls, proxy, token, scenario, duration, seed):
+async def noise(client, urls, token, duration, seed):
+    rng = random.Random(f"noise:{seed}")
+    routes = {USER: "/users", ORDER: "/orders", PAYMENT: "/payments"}
+    for period in range(0, math.ceil(duration), 15):
+        span = min(duration - period, 15)
+        before = rng.uniform(0.03, 0.3) * span
+        await asyncio.sleep(before)
+        try:
+            service = rng.choice(SERVICES)
+            await client.post(urls[service] + routes[service], json={})
+            if period % 30 == 0:
+                service = rng.choice(SERVICES)
+                await client.post(
+                    urls[service] + routes[service], json={}, headers={"x-delay": token}
+                )
+        except httpx.TransportError:
+            pass
+        await asyncio.sleep(max(0, span - before - (0.25 if period % 30 == 0 else 0)))
+
+
+async def inject(
+    client,
+    urls,
+    proxy,
+    token,
+    scenario,
+    duration,
+    seed,
+    store,
+    processes,
+    launch_service,
+):
     if scenario == "baseline":
         return None, None
     rng = random.Random(seed)
-    target = urls[SCENARIOS[scenario][1]]
+    service = target_for(scenario, seed)
+    target = urls[service]
+    await asyncio.sleep(duration * rng.uniform(0.18, 0.32))
+    hold = duration * rng.uniform(0.35, 0.48)
 
     async def switch(name):
-        if scenario == "network_partition":
+        if scenario in ("network_partition", "db_down"):
             return proxy.set_fault(partition=name != "off")
         if scenario == "slow_dependency":
             return proxy.set_fault(latency=1.2 if name != "off" else 0)
+        if scenario == "dependency_5xx":
+            store.unavailable = None if name == "off" else service
+            return now()
         response = await client.post(
             target + "/simulate/window/" + name,
+            json={"interval": max(20, int(hold * 750 / 32))},
             headers={"Authorization": "Bearer " + token},
         )
         return response.raise_for_status().json()["timestamp"]
 
-    await asyncio.sleep(duration * rng.uniform(0.18, 0.32))
     start = await switch(scenario)
-    try:
-        await asyncio.sleep(duration * rng.uniform(0.35, 0.48))
-    finally:
+    await asyncio.sleep(hold)
+    if scenario == "memory_leak":
+        process = processes[service]
+        if process.poll() != 75:
+            raise RuntimeError("Leak watchdog did not trip")
+        processes[service] = launch_service(service)
+        await ready(client, target + "/health", processes[service])
+        end = now()
+    else:
         end = await switch("off")
     return start, end
-
-
-def rows(path):
-    with path.open() as stream:
-        for line in stream:
-            yield json.loads(line)
 
 
 def metrics(tmp, start, duration):
@@ -189,34 +222,36 @@ def export(tmp, directory, label, start, duration):
         ),
     )
     write("metrics", metrics(tmp, start, duration))
-    has_events = (directory / "events.jsonl").stat().st_size > 0
-    if has_events != (label["scenario"] != "baseline"):
-        raise RuntimeError(
-            f"Unexpected incident activity for {label['scenario']} in {directory}"
-        )
+    check_directory(directory)
     (directory / "labels.json").write_text(encoded)
 
 
 async def run(scenario, duration, seed, output=OUTPUT):
     if not math.isfinite(duration) or duration < 3:
         raise ValueError("Duration must be at least three seconds")
-    category, service, component = SCENARIOS[scenario]
+    category, component = SCENARIOS[scenario]
+    service = target_for(scenario, seed)
     run_id = uuid.uuid4().hex
     token = uuid.uuid4().hex
     with tempfile.TemporaryDirectory() as folder, ExitStack() as stack:
         tmp = Path(folder)
         sockets = {}
-        for key in (*SERVICES, "backend", "proxy"):
+        for key in (*SERVICES, "backend", "proxy", "store"):
             sock = stack.enter_context(socket.socket())
             sock.bind((HOST, 0))
             sockets[key] = sock
         ports = {k: s.getsockname()[1] for k, s in sockets.items()}
         urls = {k: url(p) for k, p in ports.items()}
-        proxy = Proxy(ports[USER], seed)
+        store = RecordStore()
+        storage = await asyncio.start_server(store.connect, sock=sockets["store"])
+        upstream = "store" if scenario == "db_down" else service or USER
+        proxy = Proxy(ports[upstream], seed)
+        links = {k: urls["proxy"] if k == upstream else urls[k] for k in SERVICES}
         server = await asyncio.start_server(proxy.connect, sock=sockets["proxy"])
         env = dict(
             PATH=os.environ["PATH"],
-            INCIDENT_WEBHOOK_TOKEN=token,
+            INCIDENT_WEBHOOK_TOKEN=uuid.uuid4().hex,
+            PEER_SIGNING_KEY=uuid.uuid4().hex,
             HOME=folder,
             PYTHONPATH=str(ROOT / "backend"),
         )
@@ -227,12 +262,12 @@ async def run(scenario, duration, seed, output=OUTPUT):
                 command,
                 env={**env, **settings},
                 cwd=tmp,
-                stdout=stack.enter_context((tmp / key).open("w")),
+                stdout=stack.enter_context((tmp / key).open("a")),
             )
             stack.callback(stop, process)
             return process
 
-        async with server, httpx.AsyncClient(trust_env=False) as client:
+        async with storage, server, httpx.AsyncClient(trust_env=False) as client:
             backend = launch(
                 "backend",
                 [sys.executable, ROOT / "datagen/server.py", str(ports["backend"])],
@@ -243,9 +278,11 @@ async def run(scenario, duration, seed, output=OUTPUT):
                 PAYMENT_SERVICE_URL=urls[PAYMENT],
                 ORDER_SERVICE_URL=urls[ORDER],
             )
-            processes = {}
-            for key in SERVICES:
-                processes[key] = launch(
+
+            def launch_service(key):
+                peer = SERVICES[(SERVICES.index(key) + 1) % len(SERVICES)]
+                via_proxy = scenario == "db_down" and key == service
+                return launch(
                     key,
                     ["node", ROOT / "services" / key / "index.js"],
                     NODE_ENV="development",
@@ -254,10 +291,14 @@ async def run(scenario, duration, seed, output=OUTPUT):
                     PORT=str(ports[key]),
                     FAULT_CONTROL_TOKEN=token,
                     INCIDENT_INGESTION_URL=urls["backend"] + "/api/incidents/events",
-                    USER_SERVICE_URL=urls["proxy"],
-                    ORDER_SERVICE_URL=urls[ORDER],
-                    PAYMENT_QUOTE_URL=urls[PAYMENT] + "/quote",
+                    USER_SERVICE_URL=links[USER],
+                    ORDER_SERVICE_URL=links[ORDER],
+                    PAYMENT_QUOTE_URL=links[PAYMENT] + "/quote",
+                    PEER_URL=links[peer],
+                    STORE_PORT=str(ports["proxy" if via_proxy else "store"]),
                 )
+
+            processes = {key: launch_service(key) for key in SERVICES}
             await ready(client, urls["backend"] + "/api/health", backend)
             for key, process in processes.items():
                 await ready(client, urls[key] + "/health", process)
@@ -271,8 +312,20 @@ async def run(scenario, duration, seed, output=OUTPUT):
             start = time.time()
             async with asyncio.TaskGroup() as tasks:
                 window = tasks.create_task(
-                    inject(client, urls, proxy, token, scenario, duration, seed)
+                    inject(
+                        client,
+                        urls,
+                        proxy,
+                        token,
+                        scenario,
+                        duration,
+                        seed,
+                        store,
+                        processes,
+                        launch_service,
+                    )
                 )
+                tasks.create_task(noise(client, urls, token, duration, seed))
                 tasks.create_task(
                     workload(client, urls, users, duration, random.Random(seed))
                 )

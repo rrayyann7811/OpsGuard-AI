@@ -2,6 +2,7 @@ import argparse
 import asyncio
 import csv
 import random
+from pathlib import Path
 
 from run_scenario import OUTPUT, SCENARIOS, run
 
@@ -16,16 +17,16 @@ def plan(runs, seed):
     return [(name, seed + i) for i, name in enumerate(names)]
 
 
-async def batch(runs, duration, seed, jobs):
+async def batch(runs, duration, seed, jobs, output=OUTPUT):
     if runs < 1 or jobs < 1:
         raise ValueError("runs and jobs must be positive")
-    OUTPUT.mkdir(parents=True, exist_ok=True)
+    output.mkdir(parents=True, exist_ok=True)
     limit = asyncio.Semaphore(jobs)
-    index = OUTPUT / "index.csv"
+    index = output / "index.csv"
 
     async def generate(name, number):
         async with limit:
-            label = await run(name, duration, number)
+            label = await run(name, duration, number, output)
             with index.open("a", newline="") as stream:
                 writer = csv.DictWriter(stream, fieldnames=list(label))
                 if stream.tell() == 0:
@@ -44,4 +45,5 @@ if __name__ == "__main__":
     parser.add_argument("--duration", type=float, required=True)
     parser.add_argument("--seed", type=int, required=True)
     parser.add_argument("--jobs", type=int, default=1)
+    parser.add_argument("--output", type=Path, default=OUTPUT)
     asyncio.run(batch(**vars(parser.parse_args())))
