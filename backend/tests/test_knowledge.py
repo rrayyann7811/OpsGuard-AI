@@ -209,6 +209,9 @@ def test_real_embeddings_persistent_qdrant_and_semantic_search(tmp_path):
         assert store.index(DOCUMENTS)['unchanged']==24
         hits=store.search('Processing fee subtracted instead of added to the payment amount',service='payment-service')
         assert 'SYN-PAY-004' in [hit['incident']['id'] for hit in hits]
+        for mode in ("semantic", "hybrid"):
+            assert not store.search("banana smoothie recipe with oat milk", ranking=mode)
+            assert store.search("Processing fee subtracted instead of added to the payment amount", ranking=mode)
         model=store.embedder
     finally: store.close()
     reopened=KnowledgeStore(settings, embedder=model)
@@ -269,7 +272,7 @@ def test_rrf_scores_filters_thresholds_and_refresh(store):
     assert store.search(query, ranking="semantic")
     store.settings.knowledge_semantic_min_score = 1
     assert not store.search("payment", ranking="semantic")
-    assert store.search(query, min_score=0)
+    assert not store.search(query, min_score=0)
 
 
 def test_bm25_recovers_outside_dense_window(store):
@@ -283,6 +286,10 @@ def test_bm25_recovers_outside_dense_window(store):
     assert lexical["ranking_signals"] == ["bm25"]
     assert lexical["rank_score"] == pytest.approx(1 / 61)
     assert isinstance(lexical["similarity_score"], float)
+    store.settings.knowledge_semantic_min_score = lexical["similarity_score"] + .01
+    filtered = store.search(query, min_score=-1)
+    assert len(filtered) == 3
+    assert all(hit["incident"]["id"] != "rare" for hit in filtered)
 
 
 def test_api_accepts_unregistered_history(client):
@@ -293,3 +300,35 @@ def test_api_accepts_unregistered_history(client):
     assert response.json()["ranking"] == "hybrid"
     assert response.json()["items"][0]["incident"]["source"] == "real"
     assert api.get("/api/knowledge/incidents", params={"service": "Free Text"}).json()["total"] == 1
+
+
+@pytest.mark.parametrize("ranking", ["semantic", "hybrid"])
+def test_unrelated_query_abstains_and_match_survives(store, ranking):
+    store.index(DOCUMENTS[:4])
+    with patch.object(store.embedder, "encode", return_value=[[0., 0., 0., 1.]]):
+        assert store.search("banana smoothie recipe with oat milk", ranking=ranking) == []
+    assert store.search(DOCUMENTS[0].symptoms, ranking=ranking)
+
+
+def test_server_cache_checks_timestamp_and_count_without_scanning_documents(store):
+    store.settings.qdrant_url = "http://localhost:6333"
+    with patch.object(store.client, "create_payload_index") as create:
+        store.index(DOCUMENTS[:4])
+        assert create.call_args.kwargs["field_name"] == "indexed_at"
+    writer = KnowledgeStore(Settings(embedding_dimension=4), client=store.client, embedder=TestEmbedder())
+    with patch.object(store, "documents", wraps=store.documents) as read:
+        store.search("registration")
+        store.search("different query")
+        assert read.call_count == 1
+        writer.index([DOCUMENTS[0].model_copy(update={"summary": "uniquelexeme"})])
+        hit = store.search("uniquelexeme")[0]
+        assert hit["incident"]["summary"] == "uniquelexeme"
+        assert "bm25" in hit["ranking_signals"]
+        assert read.call_count == 2
+        # Delete an older point, leaving the newest timestamp unchanged.
+        store.client.delete(store.settings.qdrant_collection, [point_id(DOCUMENTS[1].id, 0)])
+        store.search("registration")
+        assert read.call_count == 3
+        store.search("registration", service="user-service")
+        store.search("registration")
+        assert read.call_count == 4

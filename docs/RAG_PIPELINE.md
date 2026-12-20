@@ -151,9 +151,17 @@ starting at rank one. A match outside the dense window can still enter via
 BM25. Its best chunk supplies the reported cosine. `ranking="semantic"`
 uses cosine alone. The optional `min_score` applies to the final rank score.
 Defaults are `KNOWLEDGE_HYBRID_MIN_SCORE=0.016` (RRF) and
-`KNOWLEDGE_SEMANTIC_MIN_SCORE=0.25` (cosine). A single first-place result
-scores about 0.01639 in hybrid mode. A query can therefore return a weak
-semantic match. Calibrate on your own labels before relying on abstention.
+`KNOWLEDGE_SEMANTIC_MIN_SCORE=0.25` (cosine). Hybrid also requires every candidate, including BM25-only matches, to
+meet the configured semantic minimum on its best chunk. Overriding
+`min_score` for hybrid changes only the fusion cutoff. Results retain
+fusion order after filtering and can be empty.
+
+In server mode the indexing CLI creates a datetime payload index on
+`indexed_at`. Run the index command once for existing server collections
+before hybrid searches. Each search checks the active point count and
+latest active timestamp for the collection and model. A count or timestamp
+change invalidates cached BM25 results. The process keeps up to four
+BM25 indexes for different versions and service/severity filters.
 
 ### Threshold calibration
 

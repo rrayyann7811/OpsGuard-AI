@@ -2,6 +2,7 @@
 import re
 import math
 import threading
+from collections import OrderedDict
 from datetime import datetime, timezone
 from app.knowledge_documents import prepare, prepare_from_data, safe_document, document_hash, point_id
 from app.knowledge_embeddings import LocalEmbedder, KnowledgeUnavailable
@@ -19,7 +20,7 @@ class KnowledgeStore:
         self.client = client
         self.embedder = embedder or LocalEmbedder(settings)
         self.lock = threading.RLock()
-        self.lexical = None
+        self.lexical = OrderedDict()
 
     def connect(self):
         if self.client is None:
@@ -32,7 +33,7 @@ class KnowledgeStore:
         return self.client
 
     def close(self):
-        self.lexical = None
+        self.lexical.clear()
         if self.client is not None:
             self.client.close()
             self.client = None
@@ -49,6 +50,9 @@ class KnowledgeStore:
         vector = info.config.params.vectors
         if not isinstance(vector, models.VectorParams) or vector.size != self.settings.embedding_dimension or vector.distance != models.Distance.COSINE:
             raise KnowledgeUnavailable("Collection dimension/distance mismatch; use a new collection name. No collection was replaced.")
+        if create and self.settings.qdrant_url and "indexed_at" not in info.payload_schema:
+            client.create_payload_index(name, field_name="indexed_at",
+                                        field_schema=models.PayloadSchemaType.DATETIME, wait=True)
         return True
 
     def filters(self, service=None, severity=None, document_id=None, active=True):
@@ -104,7 +108,6 @@ class KnowledgeStore:
         with self.lock:
             if len(documents) > self.settings.knowledge_max_documents:
                 raise ValueError("Document limit exceeded")
-            self.lexical = None
             self.collection(create=True)
             changed, skipped = 0, 0
             # Validate and embed each source before changing its currently searchable chunks.
@@ -126,6 +129,7 @@ class KnowledgeStore:
                     ids=[point_id(document.id, index) for index in range(len(chunks))], with_payload=True)
                 if any(point.payload.get("owner") != OWNER for point in destinations):
                     raise KnowledgeUnavailable("Destination point is not owned by OpsGuard. Use a dedicated collection.")
+                self.lexical.clear()
                 # Keep old points stored but inactive; no deletes, recreations or collection drops.
                 self.client.set_payload(self.settings.qdrant_collection, payload={"active": False},
                     points=self.filters(document_id=document.id))
@@ -142,16 +146,33 @@ class KnowledgeStore:
                 changed += 1
             return {"indexed": changed, "unchanged": skipped, **self.status()}
 
+    def collection_version(self):
+        from qdrant_client import models
+
+        name = self.settings.qdrant_collection
+        # Only active chunks are searchable. Activation must invalidate a cache
+        # built while an external writer was staging a replacement.
+        active = self.filters()
+        count = self.client.count(name, count_filter=active, exact=True).count
+        latest, _ = self.client.scroll(name, scroll_filter=active, limit=1, with_vectors=False,
+            with_payload=["indexed_at"],
+            order_by=models.OrderBy(key="indexed_at", direction=models.Direction.DESC))
+        return count, latest[0].payload["indexed_at"] if latest else None
+
     def lexical_hits(self, query, service, severity, limit, exclude_id):
         from rank_bm25 import BM25Okapi
 
-        # Keep one filtered corpus, invalidated on every index mutation.
-        key = (service, severity, self.embedder.model_key)
-        if self.settings.qdrant_url or self.lexical is None or self.lexical[0] != key:
+        version = self.collection_version() if self.settings.qdrant_url else None
+        key = (self.settings.qdrant_collection, version, service, severity, self.embedder.model_key)
+        if key not in self.lexical:
             docs = self.documents(service, severity)
             tokens = [terms(prepare_from_data(doc)) for doc in docs]
-            self.lexical = key, {doc["id"]: doc for doc in docs}, BM25Okapi(tokens) if any(tokens) else None
-        _, docs, bm25 = self.lexical
+            self.lexical[key] = {doc["id"]: doc for doc in docs}, BM25Okapi(tokens) if any(tokens) else None
+            # Bound memory when clients alternate between different filter combinations.
+            if len(self.lexical) > 4:
+                self.lexical.popitem(last=False)
+        self.lexical.move_to_end(key)
+        docs, bm25 = self.lexical[key]
         if bm25 is None:
             return []
         scores = bm25.get_scores(terms(query))
@@ -203,14 +224,23 @@ class KnowledgeStore:
                     result["rank_score"] += 1 / (60 + rank)
                     result["ranking_signals"].append("bm25")
             eligible = (item for item in matches.values() if item["rank_score"] >= min_score)
-            results = sorted(eligible, key=lambda item: (-item["rank_score"], item["incident"]["id"]))[:top_k]
+            ordered = sorted(eligible, key=lambda item: (-item["rank_score"], item["incident"]["id"]))
+            results = []
             # BM25 can surface a document outside the dense candidate window.
             # Fetch its true best chunk for consumers that require cosine evidence.
-            for item in results:
+            for item in ordered:
                 if item["similarity_score"] is None:
-                    best = self.client.query_points(self.settings.qdrant_collection, query=vector,
+                    chunks = self.client.query_points(self.settings.qdrant_collection, query=vector,
                         query_filter=self.filters(service, severity, item["incident"]["id"]),
-                        limit=1, with_payload=True).points[0]
+                        limit=1, with_payload=True).points
+                    if not chunks:
+                        continue
+                    best = chunks[0]
                     item["similarity_score"] = float(best.score)
                     item["matched_chunk"] = best.payload["text"]
+                if ranking == "hybrid" and item["similarity_score"] < self.settings.knowledge_semantic_min_score:
+                    continue
+                results.append(item)
+                if len(results) == top_k:
+                    break
             return results

@@ -243,7 +243,7 @@ is historical context. Random selection averages 0.081 under both protocols.
 
 | Held-out category | Queries | Random | TF-IDF | MiniLM | Hybrid |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Config | 29 | 0.243 | 0.471 | 0.391 | 0.345 |
+| Config | 29 | 0.243 | 0.471 | 0.391 | 0.379 |
 | Conflict | 6 | 0.042 | 0.000 | 0.000 | 0.000 |
 | Database | 6 | 0.046 | 0.278 | 0.389 | 0.500 |
 | Hardware | 7 | 0.059 | 0.190 | 0.381 | 0.333 |
@@ -261,7 +261,7 @@ conflict query, and the time estimate rests on just three examples.
 Sort the 102 categorised entries by category and stable URL-derived ID,
 then alternate between calibration and test. The same 51 calibration
 queries selected the cutoffs for TF-IDF cosine (0.035203), MiniLM cosine
-(0.271014) and MiniLM + BM25 reciprocal rank fusion (0.027271).
+(0.271014) and MiniLM + BM25 reciprocal rank fusion (0.015873, previously 0.027271).
 The calibration objective maximizes mean precision@3 plus mean recall@3,
 breaking ties in favor of the largest cutoff. Evaluation uses full precision.
 Only queries are split. All documents are available to the unsupervised

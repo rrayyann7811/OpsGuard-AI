@@ -39,7 +39,7 @@ def evaluate(docs, mode):
     # Do not inherit a developer's alternate embedding model or remote database.
     settings = Settings(embedding_local_only=False, qdrant_url="", **{
         name: Settings.model_fields[name].default
-        for name in ("embedding_model", "embedding_revision", "embedding_dimension")
+        for name in ("embedding_model", "embedding_revision", "embedding_dimension", "knowledge_semantic_min_score")
     })
     embedder = None
     if mode == "tfidf":
@@ -70,6 +70,10 @@ def evaluate(docs, mode):
                 "test": len(test), "calibration": calibration, "per_category": categories,
                 "macro_precision_at_3": mean(row["precision_at_3"] for row in categories.values()),
                 "macro_random_baseline": mean(row["random_baseline"] for row in categories.values()),
+                "micro_precision_at_3": metrics(rows, cutoff)["precision_at_3"],
+                "micro_random_baseline": mean(len(row[0]) / (len(docs) - 1) for row in rows),
+                "query_precision_at_3": {doc.id: metrics([row], cutoff)["precision_at_3"]
+                                         for doc, row in zip(test, rows)},
                 "held_out": metrics(rows, cutoff)}
     finally:
         store.close()
