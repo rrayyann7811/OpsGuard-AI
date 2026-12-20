@@ -193,3 +193,41 @@ Both quick runs accepted all 3,573 events and produced 118 incidents for
 123 true templates. The offline partition matched the API. The audit in
 `ingest_eval.py` searches message text for dotted IPv4 addresses. Separate
 tests exercise IPv6, other token formats and redaction across stored fields.
+
+## Card detection and historical redaction
+
+Compared the merged PR #8 baseline (`4e68483`) with issuer and length
+checks plus the HDFS block ID exclusion. The full card audit counts each
+Loghub Content field once if redaction produces at least one card token.
+The quick audit uses the smaller replay sample.
+
+| Metric | Before | After |
+| --- | ---: | ---: |
+| Lines flagged as cards | 143 / 32,000 | 0 / 32,000 |
+| Quick messages with raw IPv4 remaining | 0 / 3,573 | 0 / 3,573 |
+| Quick grouping accuracy (target ≥ 0.98) | 0.993000 | 0.993000 |
+| Mean accuracy across 7 tuned systems | 0.867857 | 0.867857 |
+| Mean accuracy across 9 unseen systems (target ≥ 0.80) | 0.812778 | 0.812778 |
+
+The quick replay accepted all 3,573 events and produced 118 groups for
+123 templates. The audit also found 666 username-like matches and 2 hostname
+matches. These are heuristic counts. The card audit measures flag frequency
+on logs and does not measure recall on real payment data.
+
+Reproduce from the repository root with the cached Loghub datasets.
+
+```sh
+benchmarks/feasibility/run.sh --skip-load
+backend/.venv/bin/python benchmarks/feasibility/heldout_eval.py
+PYTHONPATH=backend:benchmarks/feasibility backend/.venv/bin/python - <<'PY'
+from pathlib import Path
+from loghub_events import rows
+from app.redaction import redact
+
+root = Path("benchmarks/feasibility/data/loghub")
+lines = [r["Content"] for p in root.glob("*/*_2k.log_structured.csv")
+         for r in rows(root, p.parent.name)]
+assert len(lines) == 32000
+print(sum("<card:" in redact(line, key=b"audit") for line in lines))
+PY
+```

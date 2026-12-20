@@ -6,12 +6,27 @@ from app.config import get_settings
 
 settings = get_settings()
 
-url = make_url(settings.database_url)
-sqlite = url.get_backend_name() == "sqlite"
-pool_options = {"poolclass": StaticPool} if sqlite and url.database in (None, "", ":memory:") else {
-    "pool_size": settings.pool_size, "max_overflow": settings.max_overflow,
-}
-engine = create_engine(url, connect_args={"check_same_thread": False} if sqlite else {}, **pool_options)
+
+def sqlite_options(connection, _record):
+    connection.execute("PRAGMA foreign_keys=ON")
+    connection.execute("PRAGMA busy_timeout=5000")
+    connection.execute("PRAGMA journal_mode=WAL")
+    connection.execute("PRAGMA synchronous=NORMAL")
+
+
+def build_engine(database_url):
+    url = make_url(database_url)
+    sqlite = url.get_backend_name() == "sqlite"
+    pool_options = {"poolclass": StaticPool} if sqlite and url.database in (None, "", ":memory:") else {
+        "pool_size": settings.pool_size, "max_overflow": settings.max_overflow,
+    }
+    engine = create_engine(url, connect_args={"check_same_thread": False} if sqlite else {}, **pool_options)
+    if sqlite:
+        event.listen(engine, "connect", sqlite_options)
+    return engine
+
+
+engine = build_engine(settings.database_url)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
 
 
@@ -22,15 +37,6 @@ class Base(DeclarativeBase):
 def get_db():
     with SessionLocal() as session:
         yield session
-
-
-if sqlite:
-    @event.listens_for(engine, "connect")
-    def sqlite_options(connection, _record):
-        connection.execute("PRAGMA foreign_keys=ON")
-        connection.execute("PRAGMA busy_timeout=5000")
-        connection.execute("PRAGMA journal_mode=WAL")
-        connection.execute("PRAGMA synchronous=NORMAL")
 
 
 def initialize_database(bind):

@@ -106,9 +106,14 @@ async def create(incident_id:UUID,body:StartInput,worker=Depends(manager),db:Ses
         # End the lookup's read transaction before taking a reserved write lock.
         db.rollback();db.connection().exec_driver_sql('BEGIN IMMEDIATE')
     existing=db.scalar(select(Investigation).where(Investigation.incident_id==str(incident_id),Investigation.status.in_(ACTIVE)))
-    if existing: raise HTTPException(409,detail={'message':'An investigation is already active','investigation_id':existing.id})
+    if existing:
+        existing_id = existing.id
+        db.rollback()
+        raise HTTPException(409,detail={'message':'An investigation is already active','investigation_id':existing_id})
     count=db.scalar(select(func.count()).select_from(Investigation).where(Investigation.status.in_(ACTIVE)))
-    if count>=worker.settings.agent_queue_limit: raise HTTPException(429,'Investigation queue capacity reached')
+    if count>=worker.settings.agent_queue_limit:
+        db.rollback()
+        raise HTTPException(429,'Investigation queue capacity reached')
     row=Investigation(incident_id=str(incident_id),service_name=incident.service_name,status='QUEUED',execution_metadata={'mode':worker.adapter.mode,'backend':backend_name(worker.adapter),'execution_authorized':True})
     db.add(row)
     try:
@@ -160,7 +165,9 @@ def report(id:UUID,db:Session=Depends(get_db)):
 def cancel(id:UUID,worker=Depends(manager),db:Session=Depends(get_db)):
     if db.bind.dialect.name == 'sqlite': db.connection().exec_driver_sql('BEGIN IMMEDIATE')
     row=job(db,id)
-    if row.status in TERMINAL: raise HTTPException(409,'Investigation is already terminal')
+    if row.status in TERMINAL:
+        db.rollback()
+        raise HTTPException(409,'Investigation is already terminal')
     row.status='CANCELLED';row.completed_at=now();row.error_code='CANCELLED';row.error_message='Cancelled by an authorized local operator.'
     if row.started_at: row.duration_ms=round((row.completed_at-row.started_at).total_seconds()*1000,2)
     db.add(InvestigationEvent(investigation_id=row.id,status='CANCELLED',message=row.error_message));db.commit()

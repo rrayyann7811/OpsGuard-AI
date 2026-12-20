@@ -39,6 +39,17 @@ def luhn(digits):
     return total % 10 == 0
 
 
+def card_number(digits):
+    size = len(digits)
+    supported = (
+        (size in (13, 16, 19) and digits.startswith("4"))
+        or (size == 16 and ("51" <= digits[:2] <= "55" or "2221" <= digits[:4] <= "2720"))
+        or (size == 15 and digits.startswith(("34", "37")))
+        or (16 <= size <= 19 and (digits.startswith(("6011", "65")) or "644" <= digits[:3] <= "649"))
+    )
+    return supported and luhn(digits)
+
+
 # Bound candidates before parsing addresses. IPv6 requires at least two colons.
 SENSITIVE = re.compile(r"""
     (?P<existing><(?:ip|mac|jwt|aws|api|email|card):[a-f0-9]{16}>)
@@ -52,7 +63,7 @@ SENSITIVE = re.compile(r"""
   | (?P<ipv6>(?i:\[[a-f0-9:.]{2,45}\](?::[0-9]{1,5})?|
       (?<!\w)(?=[a-f0-9]{0,4}:[a-f0-9]{0,4}:)[a-f0-9:.]{2,45}(?![\w:])))
   | (?P<ipv4>(?<![\w.])(?:[0-9]{1,3}\.){3}[0-9]{1,3}(?::[0-9]{1,5})?(?!\w|-[a-zA-Z]|\.\d))
-  | (?P<card>\b(?:[0-9]{4}(?:[ -][0-9]{4}){2}[ -][0-9]{1,4}(?:[ -][0-9]{3})?|
+  | (?P<card>(?<!blk_-)\b(?:[0-9]{4}(?:[ -][0-9]{4}){2}[ -][0-9]{1,4}(?:[ -][0-9]{1,3})?|
                  [0-9]{4}[ -][0-9]{6}[ -][0-9]{5}|[0-9]{13,19})\b)
 """, re.X)
 
@@ -67,7 +78,7 @@ def redact(value, *, key=None):
             return raw
         if kind == "card":
             digits = raw.replace(" ", "").replace("-", "")
-            if not luhn(digits):
+            if not card_number(digits):
                 return raw
             raw = digits
         if kind in ("ipv4", "ipv6"):

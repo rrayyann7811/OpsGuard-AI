@@ -6,7 +6,8 @@ from uuid import uuid4
 from unittest.mock import patch
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, select
+from sqlalchemy import select
+from app.database import build_engine
 from sqlalchemy.orm import sessionmaker
 from app.main import app
 from app.config import Settings
@@ -32,7 +33,7 @@ class TestKnowledge:
 @pytest.fixture
 def investigation_api(tmp_path):
     fixture,sha=git_fixture(tmp_path/'fixture',ROOT)
-    engine=create_engine('sqlite:///'+str(tmp_path/'jobs.db'),connect_args={'check_same_thread':False})
+    engine=build_engine('sqlite:///'+str(tmp_path/'jobs.db'))
     factory=sessionmaker(bind=engine)
     settings=Settings(monitor_enabled=False,agent_project_root=str(fixture),agent_auth_token=TOKEN)
     def session():
@@ -255,3 +256,26 @@ def test_source_redaction_preserves_line_numbers(investigation_api):
     clean=sanitize(source)
     assert clean.count('\n')==source.count('\n')
     assert 'secret line' not in clean and 'secret-token' not in clean
+
+
+def test_stop_persists_cancellation(investigation_api):
+    from threading import Event
+
+    entered = Event()
+
+    class Blocking(TestAgent):
+        async def run(self, bundle):
+            entered.set()
+            await asyncio.Event().wait()
+
+    client, factory, worker, *_ = investigation_api
+    worker.adapter = Blocking()
+    job_id = start(investigation_api)
+    assert entered.wait(5)
+    client.portal.call(worker.stop)
+    with factory() as db:
+        assert db.connection().exec_driver_sql("PRAGMA journal_mode").scalar() == "wal"
+        assert db.connection().exec_driver_sql("PRAGMA busy_timeout").scalar() == 5000
+        assert db.get(Investigation, job_id).status == "CANCELLED"
+        assert len(list(db.scalars(select(InvestigationEvent).filter_by(
+            investigation_id=job_id, status="CANCELLED")))) == 1
