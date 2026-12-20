@@ -1,0 +1,12 @@
+{
+  "run_id": "275c19f2bf04476f86472dd7da100113",
+  "source": "datagen",
+  "scenario": "db_down",
+  "category": "database",
+  "root_cause_service": "user-service",
+  "root_cause_component": "record-store",
+  "fault_start": "2026-12-20T10:47:47.976+00:00",
+  "fault_end": "2026-12-20T10:47:49.744+00:00",
+  "seed": 42,
+  "notes": ""
+}

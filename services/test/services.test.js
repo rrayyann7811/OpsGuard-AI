@@ -366,3 +366,39 @@ test("entry points reject unsafe fault settings and invalid ports", () => {
     }
   }
 });
+
+test("window controls require development injection and authorization", async (t) => {
+  const env = {
+    NODE_ENV: "development",
+    ENABLE_FAULT_INJECTION: "true",
+    FAULT_CONTROL_TOKEN: "test-only",
+    PEER_SIGNING_KEY: "test-signature",
+    STORE_PORT: "1",
+    PEER_URL: "http://127.0.0.1:1",
+  };
+  const control = (base, name, token = env.FAULT_CONTROL_TOKEN) =>
+    fetch(base + "/simulate/window/" + name, {
+      method: "POST",
+      headers: { authorization: "Bearer " + token },
+    });
+  const disabled = await fixture(t, "user-service", {
+    env: { ...env, ENABLE_FAULT_INJECTION: "false" },
+  });
+  assert.equal((await control(disabled.base, "db_down")).status, 404);
+  const { base } = await fixture(t, "payment-service", { env });
+  assert.equal((await control(base, "db_down", "bad")).status, 403);
+  assert.equal((await control(base, "invalid")).status, 400);
+  for (const name of [
+    "bad_config_deploy",
+    "memory_leak",
+    "expired_credentials",
+    "cpu_saturation",
+    "clock_skew",
+  ]) {
+    assert.equal((await control(base, name)).status, 200);
+    assert.equal((await control(base, "off")).status, 200);
+  }
+  const standalone = await fixture(t, "payment-service");
+  const quote = await standalone.request("/quote", { amount_cents: 100 });
+  assert.equal(quote.body.data.total_cents, 102);
+});

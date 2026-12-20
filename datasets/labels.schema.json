@@ -1,0 +1,111 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "run_id",
+    "source",
+    "scenario",
+    "category",
+    "root_cause_service",
+    "root_cause_component",
+    "fault_start",
+    "fault_end",
+    "seed",
+    "notes"
+  ],
+  "properties": {
+    "run_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "source": {
+      "enum": [
+        "datagen",
+        "rcaeval",
+        "lemma",
+        "loghub",
+        "feedback"
+      ]
+    },
+    "scenario": {
+      "type": "string",
+      "minLength": 1
+    },
+    "category": {
+      "enum": [
+        "config",
+        "hardware",
+        "database",
+        "time",
+        "conflict",
+        "code",
+        "dependency",
+        "capacity",
+        "network",
+        "none"
+      ]
+    },
+    "root_cause_service": {},
+    "root_cause_component": {},
+    "fault_start": {},
+    "fault_end": {},
+    "seed": {
+      "type": "integer"
+    },
+    "notes": {
+      "type": "string"
+    }
+  },
+  "if": {
+    "properties": {
+      "scenario": {
+        "const": "baseline"
+      }
+    }
+  },
+  "then": {
+    "properties": {
+      "category": {
+        "const": "none"
+      },
+      "root_cause_service": {
+        "type": "null"
+      },
+      "root_cause_component": {
+        "type": "null"
+      },
+      "fault_start": {
+        "type": "null"
+      },
+      "fault_end": {
+        "type": "null"
+      }
+    }
+  },
+  "else": {
+    "properties": {
+      "category": {
+        "not": {
+          "const": "none"
+        }
+      },
+      "root_cause_service": {
+        "type": "string",
+        "minLength": 1
+      },
+      "root_cause_component": {
+        "type": "string",
+        "minLength": 1
+      },
+      "fault_start": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "fault_end": {
+        "type": "string",
+        "format": "date-time"
+      }
+    }
+  }
+}
