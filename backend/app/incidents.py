@@ -15,6 +15,7 @@ from app.config import get_settings
 from app.database import get_db
 from app.models import Incident, IncidentEvent, Service as RegisteredService, now
 from app.service_catalog import ServiceName, V1Service
+from app.service_registry import ServiceUpdate, service_config
 from app.monitor import unknown
 from app.redaction import redact, redaction_key
 
@@ -358,6 +359,19 @@ def change_status(incident_id: UUID, body: StatusInput, db: Session = Depends(ge
     # last_received_at remains unchanged on status edits.
     db.commit()
     return {"incident": incident_json(row)}
+
+
+@router.patch("/services/{name}", dependencies=[Depends(management_auth)])
+def update_service(name: ServiceName, body: ServiceUpdate, db: Session = Depends(get_db)):
+    service = db.get(RegisteredService, name)
+    if service is None:
+        raise HTTPException(404, "Service not found")
+    try:
+        body.apply(service, get_settings().agent_project_root)
+    except (OSError, RuntimeError, ValueError):
+        raise HTTPException(422, "Invalid service source root") from None
+    db.commit()
+    return {"service": service_config(service)}
 
 
 @router.get("/services")

@@ -1,9 +1,13 @@
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 from urllib.parse import urlsplit
 from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+DEFAULT_SOURCE_SUFFIXES = (".js", ".mjs", ".cjs", ".ts", ".py", ".java", ".kt", ".go", ".rb", ".cs")
+SourceSuffix = Annotated[str, Field(pattern=r"^\.[a-zA-Z0-9]+$")]
 
 
 class Settings(BaseSettings):
@@ -77,6 +81,7 @@ class Settings(BaseSettings):
     agent_auth_token: str = ""
     agent_codex_api_key: SecretStr = SecretStr("")
     agent_codex_model: str = Field("", max_length=128)
+    agent_source_suffixes: tuple[SourceSuffix, ...] = DEFAULT_SOURCE_SUFFIXES
     agent_project_root: str = str(Path(__file__).resolve().parents[2])
     agent_timeout_seconds: int = Field(90, ge=5, le=180)
     agent_queue_limit: int = Field(8, ge=1, le=20)

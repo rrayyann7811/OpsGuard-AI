@@ -1,6 +1,5 @@
 """Application-controlled collectors. No model-selected commands or host-wide Git discovery."""
 import hashlib
-import json
 import os
 from pathlib import Path
 import re
@@ -10,9 +9,78 @@ import stat
 import subprocess
 import time
 from app.incidents import redact
-from app.service_catalog import approved_roots, source_roots
+from app.service_catalog import (
+    allowed_suffixes, approved_roots, checked_location, checked_project_root,
+    checked_relative, checked_source, source_roots,
+)
 
-SOURCE_SUFFIXES = {'.js','.mjs','.cjs','.ts'}
+MAX_SOURCE_FILES = 20
+MAX_WINDOWS = 30
+MAX_WINDOWS_PER_FILE = 7
+
+# Frames are hints for matching files already discovered inside an approved root.
+PYTHON_FRAME = re.compile(r'File "([^"]+)", line ([0-9]{1,9})\b')
+JVM_FRAME = re.compile(r'at ([^\s(]+)\(([^():]+\.(?:java|kt)):([0-9]{1,9})\)')
+DOTNET_FRAME = re.compile(r'(?:at .+? )?in (.+\.cs):line ([0-9]{1,9})\b')
+DIRECT_FRAME = re.compile(
+    r'(?:at (?:.*?\()?|from |\()?([^\s()]+\.[a-zA-Z0-9]+):([0-9]{1,9})(?::\d+)?(?:\)|\s|:|$)'
+)
+
+
+def stack_frames(trace):
+    suffixes = allowed_suffixes()
+    for raw in (trace or "").splitlines():
+        frame = raw.strip()
+        package = None
+        if match := PYTHON_FRAME.match(frame):
+            name, line = match.groups()
+        elif match := JVM_FRAME.match(frame):
+            method, name, line = match.groups()
+            if method.startswith(("java.", "javax.", "jdk.", "sun.", "kotlin.", "com.sun.")):
+                continue
+            package = method.split("/")[-1].rsplit(".", 2)[0].replace(".", "/")
+        elif match := DOTNET_FRAME.match(frame):
+            if frame.startswith(("at System.", "at Microsoft.")):
+                continue
+            name, line = match.groups()
+        elif match := DIRECT_FRAME.match(frame):
+            name, line = match.groups()
+        else:
+            continue
+        # Normalize only the hint. Never join a trace path to the project root.
+        name = name.replace("\\", "/").removeprefix("file://").lstrip("/")
+        name = re.sub(r"^[A-Za-z]:/", "", name).lstrip("/")
+        if name.startswith("node:") or re.search(r"(?:^|/)(?:lib/python[0-9.]+|Lib)/", name):
+            continue
+        try:
+            path = checked_relative(name)
+        except ValueError:
+            continue
+        if path.suffix == ".go" and re.search(
+            r"(?:^|/)(?:go/src|\$GOROOT|runtime|net/http)/", name
+        ):
+            continue
+        if path.suffix in suffixes and int(line) > 0:
+            yield path, int(line), package
+
+
+def match_frame(hint, package, candidates):
+    """Return a unique best discovery by trailing path components, never the hint."""
+    parts = hint.parts
+    if package and len(parts) == 1:
+        parts = (*package.split("/"), *parts)
+    best, longest = None, 0
+    for candidate in candidates:
+        length = 0
+        for local, remote in zip(reversed(candidate.parts), reversed(parts)):
+            if local != remote:
+                break
+            length += 1
+        if length > longest:
+            best, longest = candidate, length
+        elif length == longest:
+            best = None
+    return best
 
 
 def sanitize(text):
@@ -53,27 +121,15 @@ def bounded_command(args, cwd, timeout=4, limit=65536):
 
 class RepositoryReader:
     def __init__(self, project_root):
-        requested = Path(project_root).absolute()
-        if requested.is_symlink() or requested.resolve() != requested:
-            raise ValueError('Repository root must not traverse symbolic links')
-        self.root = requested.resolve()
-        if not (self.root/'services').is_dir(): raise ValueError('Approved repository lacks services directory')
+        self.root = checked_project_root(project_root)
 
     def allowed(self, service):
         return approved_roots(service)
 
     def safe_file(self, relative, service):
-        path = Path(relative)
-        if path.is_absolute() or '..' in path.parts or any(part.startswith('.') or part in ('node_modules','__pycache__') for part in path.parts):
-            raise ValueError('Unauthorized source path')
-        if path.suffix not in SOURCE_SUFFIXES or not any(path.is_relative_to(root) for root in self.allowed(service)):
-            raise ValueError('Source file is not allowlisted')
-        current = self.root
-        for part in path.parts:
-            current = current/part
-            if current.is_symlink(): raise ValueError('Symbolic links are not allowed')
-        resolved = current.resolve(strict=True)
-        if not resolved.is_relative_to(self.root) or not resolved.is_file() or resolved.stat().st_size > 65536:
+        path = checked_source(relative, service)
+        resolved = checked_location(self.root, path)
+        if not resolved.is_file() or resolved.stat().st_size > 65536:
             raise ValueError('Source file outside bounds')
         return resolved
 
@@ -99,37 +155,97 @@ class RepositoryReader:
             if descriptor is not None: os.close(descriptor)
             os.close(directory)
 
-    def collect(self, service, incident):
-        paths = []
+    def source_files(self, service, names):
+        found = 0
+        suffixes = allowed_suffixes()
         for root in self.allowed(service):
-            directory = self.root/root
-            if not directory.exists() or directory.is_symlink(): continue
-            for path in sorted(directory.rglob('*')):
-                if path.is_file() and path.suffix in SOURCE_SUFFIXES:
+            directory = checked_location(self.root, root)
+            if not directory.is_dir():
+                continue
+            for folder, dirs, files in os.walk(directory, followlinks=False):
+                base = Path(folder).relative_to(self.root)
+                keep = []
+                for name in sorted(dirs):
                     try:
-                        self.safe_file(path.relative_to(self.root), service)
-                        paths.append(path.relative_to(self.root).as_posix())
-                    except (ValueError,OSError): continue
-                if len(paths)>=20: break
-        results = []
-        for relative in paths[:20]:
-            text,digest = self.read(relative,service)
+                        checked_relative(base / name)
+                    except ValueError:
+                        continue
+                    if not (self.root / base / name).is_symlink():
+                        keep.append(name)
+                dirs[:] = keep
+                for name in sorted(files):
+                    path = base / name
+                    if path.suffix not in suffixes or (found >= MAX_SOURCE_FILES and name not in names):
+                        continue
+                    try:
+                        self.safe_file(path, service)
+                    except (ValueError, OSError):
+                        continue
+                    found += 1
+                    yield path
+
+    def candidates(self, service, trace):
+        frames = list(stack_frames(trace))
+        names = {path.name for path, _, _ in frames}
+        fallback, matches = [], {}
+        for path in self.source_files(service, names):
+            if len(fallback) < MAX_SOURCE_FILES:
+                fallback.append(path)
+            if path.name in names:
+                matches.setdefault(path.name, []).append(path)
+            if not names and len(fallback) == MAX_SOURCE_FILES:
+                break
+
+        # Resolve duplicate basenames by path or JVM package, never by scan order.
+        selected = {}
+        for hint, line, package in frames:
+            path = match_frame(hint, package, matches.get(hint.name, []))
+            if path is not None:
+                centers = selected.setdefault(path, [])
+                if line not in centers and len(centers) < MAX_WINDOWS_PER_FILE:
+                    centers.append(line)
+            if len(selected) == MAX_SOURCE_FILES:
+                break
+        for path in fallback:
+            if len(selected) == MAX_SOURCE_FILES:
+                break
+            selected.setdefault(path, [])
+        return selected
+
+    def collect(self, service, incident):
+        matched, fallback = [], []
+        for path, frames in self.candidates(service, incident.get('stack_trace')).items():
+            # candidates() puts all frame-bearing files before the fallback files.
+            if not frames and len(matched) + len(fallback) >= MAX_WINDOWS:
+                break
+            relative = path.as_posix()
+            try:
+                text, digest = self.read(relative, service)
+            except (OSError, UnicodeDecodeError):
+                continue
             lines = text.splitlines()
-            centers = [1]
-            for index,line in enumerate(lines,1):
-                if (incident['error_type'] in line or incident['error_message'] in line) and len(centers)<5:
+            centers = [n for n in frames if n <= len(lines)]
+            frame_count = len(centers)
+            centers.append(1)
+            for index, line in enumerate(lines, 1):
+                if len(centers) >= min(MAX_WINDOWS_PER_FILE, frame_count + 5):
+                    break
+                if any(term and term in line for term in (incident.get('error_type'), incident.get('error_message'))):
                     centers.append(index)
-            for name, line in re.findall(r'([A-Za-z0-9_.-]+\.(?:js|ts|mjs)):(\d+)',incident.get('stack_trace') or ''):
-                if Path(relative).name==name and 1<=int(line)<=len(lines): centers.append(int(line))
             seen = set()
-            for center in centers[:7]:
-                start,end = max(1,center-12),min(len(lines),center+18)
-                if (start,end) in seen: continue
-                seen.add((start,end))
+            for index, center in enumerate(centers[:MAX_WINDOWS_PER_FILE]):
+                start, end = max(1, center-12), min(len(lines), center+18)
+                if not lines or (start, end) in seen:
+                    continue
+                seen.add((start, end))
+                if index >= frame_count and len(matched) + len(fallback) >= MAX_WINDOWS:
+                    break
+                results = matched if index < frame_count else fallback
                 results.append({'kind':'source','path':relative,'start_line':start,'end_line':end,
                     'content':'\n'.join(lines[start-1:end]),'sha256':digest})
-                if len(results)>=30: return results
-        return results
+                if len(matched) == MAX_WINDOWS:
+                    return matched
+        return (matched + fallback)[:MAX_WINDOWS]
 
     def git(self, operation, paths, commit=None, line_range=None):
         if operation not in ('log','show','diff','blame','status'):
@@ -143,16 +259,13 @@ class RepositoryReader:
             raise ValueError('Unsupported Git indirection/configuration')
         if not paths: raise ValueError('Git operations require explicit approved source paths')
         for path in paths:
-            if Path(path).is_absolute() or '..' in Path(path).parts or not str(path).startswith('services/') or Path(path).suffix not in SOURCE_SUFFIXES or any(part.startswith('.') for part in Path(path).parts):
-                raise ValueError('Unscoped Git path')
-            if not any(Path(path).is_relative_to(root) for service in source_roots.get() for root in self.allowed(service)):
+            relative = checked_relative(path)
+            service = next((name for name in source_roots.get()
+                            if any(root in relative.parents for root in self.allowed(name))), None)
+            if service is None:
                 raise ValueError('Git path outside allowlisted service roots')
-            current=self.root
-            for part in Path(path).parts:
-                current=current/part
-                if current.is_symlink(): raise ValueError('Git source symlinks prohibited')
-            if not current.resolve().is_relative_to(self.root): raise ValueError('Git path escaped')
-        prefix = ['git','--no-pager','-c','core.hooksPath=/dev/null','-c','core.fsmonitor=false','-c','diff.external=','-c','log.showSignature=false','-c','core.pager=cat']
+            self.safe_file(path, service)
+        prefix = ['git','--no-pager','--literal-pathspecs','-c','core.hooksPath=/dev/null','-c','core.fsmonitor=false','-c','diff.external=','-c','log.showSignature=false','-c','core.pager=cat']
         code, top = bounded_command(prefix+['rev-parse','--show-toplevel'],self.root)
         if code or Path(top.strip()).resolve()!=self.root: raise ValueError('Unexpected Git root')
         if commit is not None and not re.fullmatch(r'[0-9a-f]{40}',commit): raise ValueError('Invalid commit hash')

@@ -167,7 +167,7 @@ def test_export_deterministic_redaction_and_provenance(bundle):
 
 @pytest.mark.parametrize('path',['/Users/private.js','../secret.js','services/.env','services/payment-service/.env.js',
                                'services/user-service/index.js','services/payment-service/node_modules/key.js',
-                               'services/payment-service/index.py','services/payment-service/../shared/index.js',
+                               'services/payment-service/index.sql','services/payment-service/../shared/index.js',
                                'services/payment-service//index.js'])
 def test_reject_unauthorized_files_without_reading(bundle,path):
     bundle['evidence'][1]['path']=path
@@ -441,3 +441,20 @@ def test_secret_redaction_and_sanitized_expansion_bound(bundle):
     assert text.count('\n')==bundle['evidence'][0]['content'].count('\n')
     with pytest.raises(ExportError,match='Sanitized export'):
         EvidenceExportBuilder([approval_digest(original)],len(encoded(original))).build(original)
+
+
+def test_export_enforces_custom_service_scope_on_git_and_source(bundle):
+    from app.service_catalog import source_roots
+
+    token = source_roots.set({"payment-service": "apps/billing"})
+    try:
+        bundle["evidence"][1]["path"] = "apps/billing/invoice.py"
+        git = bundle["evidence"][2]
+        git["content"] = "diff --git a/apps/billing/invoice.py b/apps/billing/invoice.py"
+        result = EvidenceExportBuilder([approval_digest(bundle)]).build(bundle)
+        assert result["evidence"][1]["path"] == "apps/billing/invoice.py"
+        git["content"] = "diff --git a/apps/billing/invoice.py b/apps/other/private.py"
+        with pytest.raises(ExportError):
+            EvidenceExportBuilder([approval_digest(bundle)]).build(bundle)
+    finally:
+        source_roots.reset(token)

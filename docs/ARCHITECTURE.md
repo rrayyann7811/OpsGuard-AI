@@ -25,6 +25,93 @@ New investigation/event tables are additive; existing incident tables and Qdrant
 
 See [agent architecture](AGENT_ARCHITECTURE.md), [workflow/API/configuration](INVESTIGATION_WORKFLOW.md), and [evaluation limitations](AGENT_EVALUATION.md). Source/Git tool events and report provenance checks support inspection, but do not prove semantic correctness or causal reproduction. Existing incident monitoring and Phase 4 historical retrieval remain functional.
 
+## Investigation source evidence
+
+At the start of each investigation the worker snapshots the affected
+service's `services.source_root` and the backend's `AGENT_SOURCE_SUFFIXES`.
+A source root is a project-relative directory such as `apps/billing` or
+`src` inside `AGENT_PROJECT_ROOT`. A project can omit the `services/`
+directory entirely. A missing or null registration grants no source access.
+Only the three seeded demo services at their original paths additionally
+share `services/shared` and `services/fixtures`. Incident events cannot
+configure a root.
+
+The suffix setting is a JSON array. An override replaces the full list.
+For example, `AGENT_SOURCE_SUFFIXES='[".py",".go"]'` limits collection to
+Python and Go. The defaults and accepted frame formats are below.
+
+| Source | Default suffixes | Example frame |
+| --- | --- | --- |
+| JavaScript and TypeScript | `.js`, `.mjs`, `.cjs`, `.ts` | `at handle (/app/src/app.ts:31:8)` |
+| Python | `.py` | `File "/app/billing/invoice.py", line 24, in invoice_total` |
+| Java and Kotlin | `.java`, `.kt` | `at com.example.Stock.reserve(Stock.java:23)` |
+| Go | `.go` | `/home/app/gateway/internal/proxy/router.go:23 +0xf4` |
+| Ruby | `.rb` | `from ledger.rb:31:in 'post'` |
+| .NET C# | `.cs` | `at Billing.Ledger.Post() in src/Ledger.cs:line 31` |
+
+Stack frames only help select files discovered under approved roots.
+The reader handles absolute and relative traces, including Windows drive
+letters and Node ESM `file://` URLs. It normalizes separators and removes
+the URL prefix, drive letter and leading slashes only for matching. It
+compares trailing path components, starting with the filename, and uses
+the JVM package when available. A unique longest suffix wins. A filename
+alone can match a single discovered file. Ties and invalid line numbers
+do not select a frame window. The collector never opens a trace path.
+Standard library frames such as `java.base`,
+Python library paths and Go runtime frames are skipped. Dependency and
+cache directories including `site-packages`, `node_modules`, `vendor`,
+`GOROOT` and `__pycache__` are excluded from discovery.
+
+Registry roots and file reads must be project-relative. Absolute paths,
+parent traversal, hidden components, symbolic links at any level and paths
+resolving outside the project are rejected. Reads walk directory descriptors with `O_NOFOLLOW`,
+check the opened file is regular and enforce a 64 KiB maximum. Git uses
+explicit, literal approved file paths and the existing bounded read-only
+commands. It rejects inherited parent repositories and Git indirection.
+
+The worker reads up to 20 files. Frame windows take priority over file
+starts and error-text matches. Each window includes up to 12 lines before
+and 18 after the cited line. The collector returns up to seven windows per
+file and 30 total. Each excerpt carries its project-relative path, actual
+one-based line range, sanitized content and SHA-256 of the original file.
+
+## Service registry management
+
+Run the CLI from `backend/` with its Python environment active and the same
+`DATABASE_URL` and `AGENT_PROJECT_ROOT` as the running backend. The CLI
+uses direct database access and prints JSON. In this example the directory
+`apps/billing` must already exist inside the project.
+
+```sh
+python -m app.services_cli list
+python -m app.services_cli set billing --source-root apps/billing
+python -m app.services_cli set billing --base-url http://127.0.0.1:4100
+```
+
+`set` creates a missing service with its name as the display name. Supply
+one or both options. Omitted settings stay unchanged. Source roots must
+pass the same relative-path, containment and symlink checks as evidence
+collection. The monitor appends `/health` to the base URL on its next poll.
+Use a trusted HTTP or HTTPS endpoint without credentials, query parameters
+or a fragment. New investigations pick up the updated root.
+
+To edit an existing service over HTTP, use `PATCH /api/services/{name}`
+from loopback in development with `ENABLE_INCIDENT_MANAGEMENT=true`.
+The endpoint requires the incident management bearer token.
+
+```sh
+curl --request PATCH http://127.0.0.1:8000/api/services/billing \
+  --header "Authorization: Bearer $INCIDENT_MANAGEMENT_TOKEN" \
+  --header "Content-Type: application/json" \
+  --data '{"source_root":"apps/billing","base_url":"http://127.0.0.1:4100"}'
+```
+
+Include at least one field. Send JSON `null` to clear a root or disable
+monitoring. A successful response contains `service` with `name`,
+`source_root` and `base_url`. Unknown services return 404 and invalid
+changes return 422 without applying either field. Public `GET /api/services`
+continues to omit both configuration values. The hosted demo stays read-only.
+
 ---
 
 Earlier phase architecture below is historical; statements that Phase 5 is planned describe those earlier checkpoints.

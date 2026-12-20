@@ -1,0 +1,49 @@
+"""List or provision services in the configured OpsGuard database."""
+import argparse
+import json
+
+from pydantic import TypeAdapter, ValidationError
+from sqlalchemy import inspect, select
+
+from app.config import get_settings
+from app.database import SessionLocal
+from app.models import Service
+from app.service_catalog import ServiceName
+from app.service_registry import ServiceUpdate, service_config
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("list")
+    update = commands.add_parser("set")
+    update.add_argument("name")
+    update.add_argument("--source-root")
+    update.add_argument("--base-url")
+    args = parser.parse_args()
+
+    with SessionLocal.begin() as db:
+        if args.command == "list":
+            result = []
+            if inspect(db.connection()).has_table(Service.__tablename__):
+                result = [service_config(row) for row in db.scalars(select(Service).order_by(Service.name))]
+        else:
+            try:
+                name = TypeAdapter(ServiceName).validate_python(args.name)
+                changes = ServiceUpdate(**{key: getattr(args, key) for key in ("source_root", "base_url")
+                                           if getattr(args, key) is not None})
+            except ValidationError:
+                parser.error("Provide a valid service name and --source-root or --base-url")
+            Service.__table__.create(db.connection(), checkfirst=True)
+            service = db.get(Service, name) or Service(name=name, display_name=name)
+            try:
+                changes.apply(service, get_settings().agent_project_root)
+            except (ValueError, OSError, RuntimeError):
+                parser.error("Source root must be an existing, approved project-relative directory")
+            db.add(service)
+            result = service_config(service)
+    print(json.dumps(result, indent=2))
+
+
+if __name__ == "__main__":
+    main()

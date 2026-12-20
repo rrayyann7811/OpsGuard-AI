@@ -57,7 +57,7 @@ async def configuration(worker=Depends(manager)):
     if backend_name(worker.adapter) == 'local-ollama':
         await worker.adapter.probe()
     return {**worker.adapter.status(),'backend':backend_name(worker.adapter),'authentication_required':True,'read_only':worker.adapter.mode!='live-managed-codex',
-        'paid_authorization_required':backend_name(worker.adapter) != 'local-ollama','project_source_scope':'services/shared, services/fixtures and the affected service directory'}
+        'paid_authorization_required':backend_name(worker.adapter) != 'local-ollama','project_source_scope':'Registered service source root and approved demo shared files'}
 
 
 @router.get('/investigations/readiness')

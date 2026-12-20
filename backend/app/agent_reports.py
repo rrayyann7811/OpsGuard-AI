@@ -3,6 +3,8 @@ import re
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 from app.agent_evidence import sanitize
+from app.config import DEFAULT_SOURCE_SUFFIXES
+from app.service_catalog import allowed_suffixes
 
 
 class StrictModel(BaseModel):
@@ -83,13 +85,14 @@ def validate_analysis(raw, evidence, limitations):
     prose = '\n'.join([finding.statement for finding in findings] + [analysis.error_summary] + analysis.limitations + [item.explanation for item in analysis.suspected_commits])
     if re.search(r'diff --git|\*\*\* Begin Patch|```', prose):
         raise ValueError('Generated patch/code blocks are not allowed')
-    for path in re.findall(r'(?:[A-Za-z0-9_.-]+/)*[A-Za-z0-9_.-]+\.(?:js|ts|mjs|cjs|py)\b', prose):
+    extensions = "|".join(map(re.escape, set(DEFAULT_SOURCE_SUFFIXES).union(allowed_suffixes())))
+    for path in re.findall(rf'(?:[A-Za-z0-9_.-]+/)*[A-Za-z0-9_.-]+(?:{extensions})\b', prose):
         if path not in allowed_paths and path not in allowed_basenames and path not in ('Node.js','node.js'):
             raise ValueError('Unknown inline file reference')
     for sha in re.findall(r'\b[0-9a-f]{40}\b', prose):
         if sha not in allowed_hashes: raise ValueError('Unknown inline commit reference')
     # Numerical code references must be in validated affected_files, not unchecked prose.
-    if re.search(r'\bline[s]?\s+\d+|\.(?:js|ts|mjs|py):\d+', prose, re.I):
+    if re.search(rf'\bline[s]?\s+\d+|(?:{extensions}):\d+', prose, re.I):
         raise ValueError('Use structured code locations for line references')
     cited = {by_id[id]['kind'] for id in analysis.suspected_root_cause.evidence_ids}
     if 'source' not in cited:

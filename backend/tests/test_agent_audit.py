@@ -49,8 +49,10 @@ def test_report_redaction_and_unverified_basename_rejection(investigation_api):
     result=validate_analysis(raw,evidence,[])
     assert 'secret-sentinel-value' not in str(result)
     invalid=copy.deepcopy(raw)
-    invalid['suspected_root_cause']['statement']='A failure was introduced in nonexistent-source.js.'
-    with pytest.raises(ValueError,match='inline file'):validate_analysis(invalid,evidence,[])
+    for suffix in Settings().agent_source_suffixes:
+        invalid['suspected_root_cause']['statement'] = f'A failure was introduced in nonexistent-source{suffix}.'
+        with pytest.raises(ValueError, match='inline file'):
+            validate_analysis(invalid, evidence, [])
 
 
 def test_failed_runtime_probe_is_not_retried_by_polling():

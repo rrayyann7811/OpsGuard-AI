@@ -1,0 +1,4 @@
+java.lang.IllegalStateException: insufficient inventory
+    at com.example.Stock.reserve(Stock.java:23)
+    at com.example.Checkout.submit(Checkout.java:58)
+    at java.base/java.lang.Thread.run(Thread.java:1583)
