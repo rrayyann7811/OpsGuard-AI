@@ -2,6 +2,6 @@ panic: runtime error: index out of range [0] with length 0
 
 goroutine 17 [running]:
 gateway/internal/proxy.(*Router).ServeHTTP(0xc000046020, 0xc000130000)
-    gateway/internal/proxy/router.go:23 +0xf4
+    /home/app/gateway/internal/proxy/router.go:23 +0xf4
 net/http.serverHandler.ServeHTTP(...)
-    GOROOT/src/net/http/server.go:3210 +0x8e
+    /usr/local/go/src/net/http/server.go:3210 +0x8e

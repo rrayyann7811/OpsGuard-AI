@@ -15,6 +15,7 @@ FIXTURES = Path(__file__).parent / "fixtures"
 
 
 @pytest.mark.parametrize("service,path,line,statement", [
+    ("notifications", "index.js", 24, "throw new Error('Missing recipient')"),
     ("billing", "invoice.py", 24, "rate = TAX_RATES[region]"),
     ("inventory", "src/main/java/com/example/Stock.java", 23, "throw new IllegalStateException"),
     ("gateway", "internal/proxy/router.go", 23, "primary := candidates[0]"),
@@ -52,6 +53,14 @@ def scoped(tmp_path):
 
 
 @pytest.mark.parametrize("name,trace", [
+    ("invoice.py", 'File "billing/invoice.py", line 31'),
+    ("router.go", "gateway/internal/proxy/router.go:31 +0xf4"),
+    ("router.go", "internal/proxy/router.go:31 +0xf4"),
+    ("invoice.py", r"C:\app\billing\invoice.py:31"),
+    ("Ledger.cs", r"at Billing.Ledger.Post() in C:\app\Ledger.cs:line 31"),
+    ("index.js", "(/opt/render/project/src/services/user-service/index.js:31:7)"),
+    ("index.js", "at file:///opt/render/project/src/index.js:31:7"),
+    ("index.js", "file:///C:/app/index.js:31:7"),
     ("Totals.kt", "at org.example.Totals.compute(Totals.kt:31)"),
     ("Ledger.cs", r"at Billing.Ledger.Post() in src\Ledger.cs:line 31"),
     ("app.cjs", "    at handle (src/app.cjs:31:8)"),
@@ -86,7 +95,12 @@ def test_package_disambiguates_jvm_sources(scoped):
     'File "lib/python3.12/asyncio/tasks.py", line 23',
     'File "lib/site-packages/routing.py", line 23',
     'File "src/../secret.py", line 23',
-    'File "/tmp/secret.py", line 23',
+    'File "/usr/local/lib/python3.12/asyncio/tasks.py", line 23',
+    'File "/app/site-packages/module.py", line 23',
+    'at file:///app/node_modules/example/index.js:23:1',
+    'at node:internal/process/task_queues:23:1',
+    '/usr/local/go/src/fmt/print.go:23',
+    '/home/app/vendor/github.com/example/router.go:23',
     'File "src/.hidden/secret.py", line 23',
     'at java.base/java.lang.Thread.run(Thread.java:23)',
     'at java.util.List.get(List.java:23)',
@@ -95,7 +109,7 @@ def test_package_disambiguates_jvm_sources(scoped):
     'GOROOT/src/runtime/panic.go:23',
     'runtime/panic.go:23',
     'at System.IO.File.Read() in src/File.cs:line 23',
-    r'at Example.Run() in C:\private\File.cs:line 23',
+    r'at Example.Run() in C:\private\vendor\File.cs:line 23',
 ])
 def test_unsafe_or_library_frame_ignored(trace):
     assert list(stack_frames(trace)) == []
@@ -170,3 +184,18 @@ def test_multiple_frames_before_fallback_and_bounded_reads(scoped):
     assert all(item["path"] != "src/large.py" for item in windows)
     with pytest.raises(ValueError):
         reader.read("src/large.py", "worker")
+
+
+def test_longest_unique_suffix_is_only_a_hint(scoped):
+    reader, root = scoped
+    for name in ("first/current", "second/current", "legacy"):
+        folder = root / name
+        folder.mkdir(parents=True)
+        (folder / "index.js").write_text("code\n" * 60)
+    trace = "at run (file:///app/second/current/index.js:37:1)"
+    window = reader.collect("worker", {"stack_trace": trace})[0]
+    assert (window["path"], window["start_line"]) == ("src/second/current/index.js", 25)
+    for ambiguous in ("/app/current/index.js:37", "/app/other/index.js:37"):
+        assert not any(reader.candidates("worker", ambiguous).values())
+    with pytest.raises(ValueError):
+        reader.read("/app/second/current/index.js", "worker")

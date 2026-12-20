@@ -110,8 +110,7 @@ before upgrading.
 
 With `AUTO_REGISTER_SERVICES=true` (default), the first accepted v2 event
 creates a service with its name as display name and no URL or source root.
-Set it to false to reject unknown services with 422. Operators can provision
-the `services` table directly. Its columns are `name`, `display_name`,
+Set it to false to reject unknown services with 422. Operators can use the [service registry CLI and protected PATCH endpoint](ARCHITECTURE.md#service-registry-management) to configure the `services` table. Its columns are `name`, `display_name`,
 `base_url`, `source_root` and `created_at` (UTC). Event payloads cannot
 configure monitoring or source access.
 

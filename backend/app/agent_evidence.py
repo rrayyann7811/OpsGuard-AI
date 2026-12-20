@@ -9,7 +9,10 @@ import stat
 import subprocess
 import time
 from app.incidents import redact
-from app.service_catalog import allowed_suffixes, approved_roots, checked_relative, checked_source, source_roots
+from app.service_catalog import (
+    allowed_suffixes, approved_roots, checked_location, checked_project_root,
+    checked_relative, checked_source, source_roots,
+)
 
 MAX_SOURCE_FILES = 20
 MAX_WINDOWS = 30
@@ -20,7 +23,7 @@ PYTHON_FRAME = re.compile(r'File "([^"]+)", line ([0-9]{1,9})\b')
 JVM_FRAME = re.compile(r'at ([^\s(]+)\(([^():]+\.(?:java|kt)):([0-9]{1,9})\)')
 DOTNET_FRAME = re.compile(r'(?:at .+? )?in (.+\.cs):line ([0-9]{1,9})\b')
 DIRECT_FRAME = re.compile(
-    r'(?:at (?:.*?\()?|from )?([^\s()]+\.[a-zA-Z0-9]+):([0-9]{1,9})(?::\d+)?(?:\)|\s|:|$)'
+    r'(?:at (?:.*?\()?|from |\()?([^\s()]+\.[a-zA-Z0-9]+):([0-9]{1,9})(?::\d+)?(?:\)|\s|:|$)'
 )
 
 
@@ -31,8 +34,6 @@ def stack_frames(trace):
         package = None
         if match := PYTHON_FRAME.match(frame):
             name, line = match.groups()
-            if re.search(r"(?:^|/)(?:lib/python[0-9.]+|Lib)/", name):
-                continue
         elif match := JVM_FRAME.match(frame):
             method, name, line = match.groups()
             if method.startswith(("java.", "javax.", "jdk.", "sun.", "kotlin.", "com.sun.")):
@@ -46,16 +47,40 @@ def stack_frames(trace):
             name, line = match.groups()
         else:
             continue
+        # Normalize only the hint. Never join a trace path to the project root.
+        name = name.replace("\\", "/").removeprefix("file://").lstrip("/")
+        name = re.sub(r"^[A-Za-z]:/", "", name).lstrip("/")
+        if name.startswith("node:") or re.search(r"(?:^|/)(?:lib/python[0-9.]+|Lib)/", name):
+            continue
         try:
-            path = checked_relative(name.replace("\\", "/"))
+            path = checked_relative(name)
         except ValueError:
             continue
-        if path.suffix == ".go" and path.as_posix().startswith((
-            "runtime/", "net/http/", "go/src/", "$GOROOT/", "src/runtime/", "src/net/http/"
-        )):
+        if path.suffix == ".go" and re.search(
+            r"(?:^|/)(?:go/src|\$GOROOT|runtime|net/http)/", name
+        ):
             continue
         if path.suffix in suffixes and int(line) > 0:
             yield path, int(line), package
+
+
+def match_frame(hint, package, candidates):
+    """Return a unique best discovery by trailing path components, never the hint."""
+    parts = hint.parts
+    if package and len(parts) == 1:
+        parts = (*package.split("/"), *parts)
+    best, longest = None, 0
+    for candidate in candidates:
+        length = 0
+        for local, remote in zip(reversed(candidate.parts), reversed(parts)):
+            if local != remote:
+                break
+            length += 1
+        if length > longest:
+            best, longest = candidate, length
+        elif length == longest:
+            best = None
+    return best
 
 
 def sanitize(text):
@@ -96,29 +121,14 @@ def bounded_command(args, cwd, timeout=4, limit=65536):
 
 class RepositoryReader:
     def __init__(self, project_root):
-        requested = Path(project_root).absolute()
-        if requested.is_symlink() or requested.resolve() != requested:
-            raise ValueError('Repository root must not traverse symbolic links')
-        self.root = requested.resolve()
-        if not self.root.is_dir(): raise ValueError('Invalid project root')
+        self.root = checked_project_root(project_root)
 
     def allowed(self, service):
         return approved_roots(service)
 
-    def checked_location(self, path):
-        current = self.root
-        for part in path.parts:
-            current = current / part
-            if current.is_symlink():
-                raise ValueError('Symbolic links are not allowed')
-        resolved = current.resolve()
-        if not resolved.is_relative_to(self.root):
-            raise ValueError('Source path escaped project root')
-        return resolved
-
     def safe_file(self, relative, service):
         path = checked_source(relative, service)
-        resolved = self.checked_location(path)
+        resolved = checked_location(self.root, path)
         if not resolved.is_file() or resolved.stat().st_size > 65536:
             raise ValueError('Source file outside bounds')
         return resolved
@@ -149,7 +159,7 @@ class RepositoryReader:
         found = 0
         suffixes = allowed_suffixes()
         for root in self.allowed(service):
-            directory = self.checked_location(root)
+            directory = checked_location(self.root, root)
             if not directory.is_dir():
                 continue
             for folder, dirs, files in os.walk(directory, followlinks=False):
@@ -189,13 +199,9 @@ class RepositoryReader:
         # Resolve duplicate basenames by path or JVM package, never by scan order.
         selected = {}
         for hint, line, package in frames:
-            choices = [path for path in matches.get(hint.name, [])
-                       if path.parts[-len(hint.parts):] == hint.parts]
-            if package and len(choices) > 1:
-                qualified = Path(package) / hint
-                choices = [p for p in choices if p.parts[-len(qualified.parts):] == qualified.parts]
-            if len(choices) == 1:
-                centers = selected.setdefault(choices[0], [])
+            path = match_frame(hint, package, matches.get(hint.name, []))
+            if path is not None:
+                centers = selected.setdefault(path, [])
                 if line not in centers and len(centers) < MAX_WINDOWS_PER_FILE:
                     centers.append(line)
             if len(selected) == MAX_SOURCE_FILES:

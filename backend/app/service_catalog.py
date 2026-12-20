@@ -42,6 +42,27 @@ def checked_relative(value):
     return path
 
 
+def checked_project_root(project_root):
+    requested = Path(project_root).absolute()
+    if requested.is_symlink() or requested.resolve() != requested:
+        raise ValueError("Repository root must not traverse symbolic links")
+    if not requested.is_dir():
+        raise ValueError("Invalid project root")
+    return requested
+
+
+def checked_location(root, path):
+    current = root
+    for part in path.parts:
+        current = current / part
+        if current.is_symlink():
+            raise ValueError("Symbolic links are not allowed")
+    resolved = current.resolve()
+    if not resolved.is_relative_to(root):
+        raise ValueError("Source path escaped project root")
+    return resolved
+
+
 def approved_roots(service):
     registry = source_roots.get()
     if service not in registry:
