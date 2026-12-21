@@ -1335,3 +1335,23 @@ Sock Shop subset
 |event-only|40/80 50.0% [39.3, 60.7]|40/80 50.0% [39.3, 60.7]|30|6|6.9602e-05|
 |fine|51/80 63.8% [52.8, 73.4]|38/80 47.5% [36.9, 58.3]|38|3|1.0479e-08|
 |fusion|51/80 63.8% [52.8, 73.4]|—|38|3|1.0479e-08|
+
+## V3 Colab fine-tuning protocol
+
+LLM results are pending a GPU run. The [Colab guide](../training/llm/README.md)
+covers the single-command export, training and importing results.json.
+The export verified 178 training, 36 validation and 116 held-out fault
+targets. Baselines have no root service and are excluded. Plain and hinted
+examples represent the same cases. Training hints use three-fold
+cross-fitting. Validation and test hints use the frozen ranker.
+One verified target per case supplies the service and category. Evidence
+is copied from observations and confidence 1.0 denotes target certainty,
+so generated confidence should not be treated as calibrated.
+
+The per-case predictions reproduce the simple-detector references.
+BARO and the ranker respectively scored 15/36 and 21/36 on the original
+test and 16/80 and 55/80 on datagen-only test_b. An undetected case
+remains a reference miss. The LLM sees the available observations for
+every supplied fault. This measures diagnosis given a case, independently
+of whether an alert would have been raised. Hybrid postmortem precision@3
+on 51 held-out queries remained 33.33% before and after the export changes.
