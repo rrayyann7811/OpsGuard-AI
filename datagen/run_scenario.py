@@ -18,6 +18,7 @@ from pathlib import Path
 import httpx
 from scenarios import USER, ORDER, PAYMENT, SERVICES, SCENARIOS, target_for
 from leakage_check import check_directory, rows
+from traffic import background, strength, visits
 from proxy import HOST, Proxy, RecordStore, now
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -52,57 +53,46 @@ async def ready(client, endpoint, process):
     raise TimeoutError(endpoint)
 
 
-async def workload(client, urls, users, duration, rng):
+async def workload(client, urls, users, token, duration, seed):
     loop = asyncio.get_running_loop()
     start = loop.time()
 
-    async def visit():
-        try:
-            await checkout()
-        except httpx.TransportError:
-            # During a restart, direct traffic can lose its connection.
-            return
-
-    async def checkout():
-        user = rng.choice(users)
-        if rng.random() < 0.3:
+    async def checkout(buyer, amount, pay):
+        user = users[buyer]
+        if amount is None:
             await client.get(urls[USER] + "/users/" + user)
             return
-        amount = rng.choice([499, 1299, 2499, 9999])
         order = await client.post(
             urls[ORDER] + "/orders", json=dict(user_id=user, amount_cents=amount)
         )
-        if order.is_success and rng.random() < 0.8:
+        if order.is_success and pay:
             await client.post(
                 urls[PAYMENT] + "/payments",
                 json=dict(order_id=order.json()["data"]["id"], amount_cents=amount),
             )
 
-    async with asyncio.TaskGroup() as group:
-        while (elapsed := loop.time() - start) < duration:
-            group.create_task(visit())
-            rate = 6 + 3 * math.sin(elapsed / 5)
-            await asyncio.sleep(min(duration - elapsed, rng.uniform(0.4, 1.6) / rate))
+    async def noise(service, timeout):
+        routes = {USER: "/users", ORDER: "/orders", PAYMENT: "/payments"}
+        headers = {"x-delay": token} if timeout else {}
+        await client.post(urls[service] + routes[service], json={}, headers=headers)
 
-
-async def noise(client, urls, token, duration, seed):
-    rng = random.Random(f"noise:{seed}")
-    routes = {USER: "/users", ORDER: "/orders", PAYMENT: "/payments"}
-    for period in range(0, math.ceil(duration), 15):
-        span = min(duration - period, 15)
-        before = rng.uniform(0.03, 0.3) * span
-        await asyncio.sleep(before)
+    async def send(request, args):
         try:
-            service = rng.choice(SERVICES)
-            await client.post(urls[service] + routes[service], json={})
-            if period % 30 == 0:
-                service = rng.choice(SERVICES)
-                await client.post(
-                    urls[service] + routes[service], json={}, headers={"x-delay": token}
-                )
+            await request(*args)
         except httpx.TransportError:
+            # During a restart, direct traffic can lose its connection.
             pass
-        await asyncio.sleep(max(0, span - before - (0.25 if period % 30 == 0 else 0)))
+
+    async def schedule(plan, request):
+        async with asyncio.TaskGroup() as group:
+            for offset, *args in plan:
+                await asyncio.sleep(max(0, start + offset - loop.time()))
+                group.create_task(send(request, args))
+
+    async with asyncio.TaskGroup() as group:
+        group.create_task(schedule(visits(seed, duration), checkout))
+        group.create_task(schedule(background(seed, duration), noise))
+        await asyncio.sleep(duration)
 
 
 async def inject(
@@ -125,17 +115,21 @@ async def inject(
     await asyncio.sleep(duration * rng.uniform(0.18, 0.32))
     hold = duration * rng.uniform(0.35, 0.48)
 
+    latency, drops, interval = strength(seed, hold)
+
     async def switch(name):
-        if scenario in ("network_partition", "db_down"):
+        if scenario == "network_partition":
+            return proxy.set_fault(drops=drops if name != "off" else 0)
+        if scenario == "db_down":
             return proxy.set_fault(partition=name != "off")
         if scenario == "slow_dependency":
-            return proxy.set_fault(latency=1.2 if name != "off" else 0)
+            return proxy.set_fault(latency=latency if name != "off" else 0)
         if scenario == "dependency_5xx":
             store.unavailable = None if name == "off" else service
             return now()
         response = await client.post(
             target + "/simulate/window/" + name,
-            json={"interval": max(20, int(hold * 750 / 32))},
+            json={"interval": interval},
             headers={"Authorization": "Bearer " + token},
         )
         return response.raise_for_status().json()["timestamp"]
@@ -325,10 +319,7 @@ async def run(scenario, duration, seed, output=OUTPUT):
                         launch_service,
                     )
                 )
-                tasks.create_task(noise(client, urls, token, duration, seed))
-                tasks.create_task(
-                    workload(client, urls, users, duration, random.Random(seed))
-                )
+                tasks.create_task(workload(client, urls, users, token, duration, seed))
             begin, end = window.result()
             for process in [*processes.values(), backend]:
                 await asyncio.to_thread(stop, process)

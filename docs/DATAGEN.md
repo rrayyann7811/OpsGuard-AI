@@ -18,11 +18,11 @@ POST /simulate/window/{name} needs NODE_ENV=development, ENABLE_FAULT_INJECTION=
 
 ## Leakage checks and root-cause evaluation
 
-Use `backend/.venv/bin/python datagen/leakage_check.py datasets/generated/verification-42` after the verification command in the [runner guide](../datagen/README.md). The export gate and the sample test inspect error types and messages, including event metadata, for scenario and category names, camel-case variants and telltale terms. Keep labels, seeds, index rows and run paths out of model features. Use fresh seeds for held-out runs.
+Use `backend/.venv/bin/python datagen/leakage_check.py datasets/generated/variety-check-42` after the verification command in the [runner guide](../datagen/README.md). The export gate and the sample test inspect error types and messages, including event metadata, for scenario and category names, camel-case variants and telltale terms. Keep labels, seeds, index rows and run paths out of model features. Use fresh seeds for held-out runs.
 
 Score one prediction per fault run across the entire observation window, including background errors. Baselines have no culprit and are excluded from service accuracy. Count repeated occurrences using metadata.count. The first-error rule uses the earliest event timestamp, breaking ties by persisted event ID. The other two rules select the service with the most errors, either overall or after excluding types starting with `Dependency`. Break count ties by first appearance. A missing prediction counts as a miss. Since the gate disallows the category word dependency, the filtered and unfiltered counts coincide on this batch.
 
-### Seed 42 verification
+### Historical seed 42 verification with fixed noise
 
 Ten 120-second runs with five concurrent stacks gave eight faults and two baselines. Both baselines (48 and 50) produced eight HTTP 400s and four HTTP 504s each. Root services were order-service three times, user-service three times and payment-service twice.
 
@@ -43,7 +43,7 @@ Ten 120-second runs with five concurrent stacks gave eight faults and two baseli
 | First error | 2/8 | 25.0% |
 | Most errors excluding Dependency* | 3/8 | 37.5% |
 
-Later models must beat all three rules on the same held-out runs. This small check gives a provisional threshold of 37.5%. Both count rules picked order-service on every fault run. Rerun the rules on the larger evaluation set because eight faults give a noisy estimate. The separate database outage sample exercises the scenario omitted by this draw.
+Use the detected held-out baseline in [BENCHMARKS.md](BENCHMARKS.md) for model comparisons. Both count rules picked order-service on every fault run. Rerun the rules on the larger evaluation set because eight faults give a noisy estimate. The separate database outage sample exercises the scenario omitted by this draw.
 
 ### Batch 1000 leakage check
 
@@ -52,3 +52,52 @@ order-service 28, user-service 26 and payment-service 26. Across all 80 faults,
 most errors got 19/80, first error 20/80 and most non-dependency errors 19/80.
 Always choosing order-service gives 28/80 (35%). These are whole-batch diagnostics,
 separate from the held-out scores in BENCHMARKS.md.
+
+### Seed 42 verification with varied traffic, noise and fault strength
+
+The [runner guide](../datagen/README.md) describes the seeded schedules.
+Across seeds 42–51, the planner scheduled 551–2,218 visits per 120 seconds
+and 0–47 background requests. Seeds 44, 45 and 50 included a burst.
+Payment intent is sampled before the order response. Only successful orders
+can proceed to payment. These controls leave the scenario labels unchanged.
+
+The check used five concurrent stacks and the ten indexed runs in
+`variety-check-42`. All ten passed the leakage check and label validation.
+Each recorded 357 monitor checks. An earlier attempt with a wall-clock
+gap was excluded in full. On macOS, prefix the batch command with
+`caffeinate -i` to inhibit idle sleep during collection.
+
+Counts below are persisted rows in events.jsonl, pooled across root services
+within each scenario. The comparison uses only indexed runs in batch-1000.
+One observation gives identical minimum and maximum. The seed-42 draw omits
+db_down and cannot estimate within-fault variability. In particular, its CPU
+fault targets order-service, so it cannot establish the new range for
+payment-service CPU faults.
+
+| Scenario | Old n | Old mean | Old range | New n | New mean | New range |
+|---|---:|---:|---:|---:|---:|---:|
+| bad_config_deploy | 9 | 157.3 | 89–196 | 1 | 165.0 | 165–165 |
+| baseline | 20 | 12.0 | 12–12 | 2 | 7.5 | 5–10 |
+| clock_skew | 9 | 137.7 | 92–209 | 1 | 162.0 | 162–162 |
+| cpu_saturation | 9 | 96.0 | 50–142 | 1 | 96.0 | 96–96 |
+| db_down | 9 | 148.1 | 93–189 | 0 | — | — |
+| dependency_5xx | 9 | 150.8 | 84–193 | 1 | 194.0 | 194–194 |
+| expired_credentials | 8 | 161.6 | 91–209 | 1 | 194.0 | 194–194 |
+| memory_leak | 9 | 24.4 | 19–38 | 1 | 83.0 | 83–83 |
+| network_partition | 9 | 83.1 | 46–137 | 1 | 8.0 | 8–8 |
+| slow_dependency | 9 | 84.6 | 50–143 | 1 | 137.0 | 137–137 |
+
+Counting occurrences with metadata.count, baseline 48 had nine HTTP 400s
+and one 504 in ten rows. Baseline 50 had twenty HTTP 400s in five rows
+and no timeouts. Batch-1000 baselines had eight 400s and four 504s each.
+The new baseline occurrence mean was 15 (10–20), versus 12 (12–12).
+
+| Service rule | Batch-1000 | Varied seed 42 |
+|---|---:|---:|
+| Most errors | 19/80 (23.75%) | 1/8 (12.5%) |
+| First error | 20/80 (25%) | 3/8 (37.5%) |
+| Most non-dependency errors | 19/80 (23.75%) | 1/8 (12.5%) |
+
+These are whole-run diagnostics on different samples. Keep the held-out
+RCA benchmark unchanged. For training, generate fresh runs and check count
+distributions by scenario and service before treating counts as a safe feature.
