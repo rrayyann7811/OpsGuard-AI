@@ -247,6 +247,20 @@ def training_stats(train):
     return {source: vote(rows) for source, rows in labels.items()}, candidates
 
 
+def mcnemar(rows):
+    """Exact two-sided McNemar for paired top-1 predictions vs BARO."""
+    wins = losses = 0
+    for target, ranking, baro in rows:
+        hit = target in ranking[:1]
+        reference = target in baro[:1]
+        wins += hit and not reference
+        losses += reference and not hit
+    n = wins + losses
+    # Under the null each discordant case favors either method with p=1/2.
+    tail = sum(math.comb(n, i) for i in range(min(wins, losses) + 1))
+    return dict(method_only=wins, baro_only=losses, p=min(1.0, 2 * tail / 2**n))
+
+
 def report(mode, results, candidates):
     groups = defaultdict(list)
     print(f"\n#### {mode}\n")
@@ -260,8 +274,15 @@ def report(mode, results, candidates):
     for group, rows in groups.items():
         top3 = group.startswith("rcaeval")
         print(f"\n##### {group}\n")
-        print("|Method|Top 1|" + ("Top 3|" if top3 else "") + "Category|")
-        print("|---|---|" + ("---|" if top3 else "") + "---|")
+        paired = group == "All" and "BARO" in rows[0][1]
+        extra = "Method only|BARO only|Exact p|" if paired else ""
+        print("|Method|Top 1|" + ("Top 3|" if top3 else "") + "Category|" + extra)
+        print(
+            "|---|---|"
+            + ("---|" if top3 else "")
+            + "---|"
+            + ("---|" * 3 if paired else "")
+        )
         if group in candidates:
             n = len(candidates[group])
             print(
@@ -283,6 +304,25 @@ def report(mode, results, candidates):
                 if method in ("majority", "similar")
                 else "—"
             )
+            if paired:
+                if method == "BARO":
+                    cells.extend(["—"] * 3)
+                else:
+                    test = mcnemar(
+                        (
+                            label["root_cause_service"],
+                            preds[method][0],
+                            preds["BARO"][0],
+                        )
+                        for label, preds in rows
+                    )
+                    cells.extend(
+                        [
+                            str(test["method_only"]),
+                            str(test["baro_only"]),
+                            f"{test['p']:.4f}",
+                        ]
+                    )
             print("|" + "|".join(cells) + "|")
 
 

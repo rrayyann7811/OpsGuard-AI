@@ -424,22 +424,31 @@ Codex pending (not run).
 |datagen|17/18|1|1|4.77|-0.73 to 6.98|
 |rcaeval|18/18|17|0|-675.00|-690.00 to 10.00|
 
+The pooled tables compare each method with BARO in the same mode on
+the same 36 test faults. “Method only” and “BARO only” count cases where
+just that predictor got the top-1 service right. The exact two-sided
+McNemar test conditions on these disagreements. Under the null, each
+side wins with probability 0.5. We double the smaller inclusive binomial
+tail, capped at 1, and report 1 if there are no disagreements. P-values
+are unadjusted for multiple comparisons. Random expectations have no
+paired predictions.
+
 #### Detected
 
 
 ##### All
 
-|Method|Top 1|Category|
-|---|---|---|
-|most|5/36 13.9% [6.1, 28.7]|—|
-|first|3/36 8.3% [2.9, 21.8]|—|
-|non_dependency|5/36 13.9% [6.1, 28.7]|—|
-|majority|6/36 16.7% [7.9, 31.9]|13/36 36.1% [22.5, 52.4]|
-|topology|7/36 19.4% [9.8, 35.0]|—|
-|onset|15/36 41.7% [27.1, 57.8]|—|
-|BARO|15/36 41.7% [27.1, 57.8]|—|
-|NSigma|13/36 36.1% [22.5, 52.4]|—|
-|similar|11/36 30.6% [18.0, 46.9]|16/36 44.4% [29.5, 60.4]|
+|Method|Top 1|Category|Method only|BARO only|Exact p|
+|---|---|---|---|---|---|
+|most|5/36 13.9% [6.1, 28.7]|—|3|13|0.0213|
+|first|3/36 8.3% [2.9, 21.8]|—|1|13|0.0018|
+|non_dependency|5/36 13.9% [6.1, 28.7]|—|3|13|0.0213|
+|majority|6/36 16.7% [7.9, 31.9]|13/36 36.1% [22.5, 52.4]|2|11|0.0225|
+|topology|7/36 19.4% [9.8, 35.0]|—|6|14|0.1153|
+|onset|15/36 41.7% [27.1, 57.8]|—|10|10|1.0000|
+|BARO|15/36 41.7% [27.1, 57.8]|—|—|—|—|
+|NSigma|13/36 36.1% [22.5, 52.4]|—|0|2|0.5000|
+|similar|11/36 30.6% [18.0, 46.9]|16/36 44.4% [29.5, 60.4]|6|10|0.4545|
 
 ##### datagen
 
@@ -686,17 +695,17 @@ Codex pending (not run).
 
 ##### All
 
-|Method|Top 1|Category|
-|---|---|---|
-|most|5/36 13.9% [6.1, 28.7]|—|
-|first|3/36 8.3% [2.9, 21.8]|—|
-|non_dependency|5/36 13.9% [6.1, 28.7]|—|
-|majority|6/36 16.7% [7.9, 31.9]|13/36 36.1% [22.5, 52.4]|
-|topology|7/36 19.4% [9.8, 35.0]|—|
-|onset|21/36 58.3% [42.2, 72.9]|—|
-|BARO|14/36 38.9% [24.8, 55.1]|—|
-|NSigma|13/36 36.1% [22.5, 52.4]|—|
-|similar|11/36 30.6% [18.0, 46.9]|17/36 47.2% [32.0, 63.0]|
+|Method|Top 1|Category|Method only|BARO only|Exact p|
+|---|---|---|---|---|---|
+|most|5/36 13.9% [6.1, 28.7]|—|3|12|0.0352|
+|first|3/36 8.3% [2.9, 21.8]|—|2|13|0.0074|
+|non_dependency|5/36 13.9% [6.1, 28.7]|—|3|12|0.0352|
+|majority|6/36 16.7% [7.9, 31.9]|13/36 36.1% [22.5, 52.4]|6|14|0.1153|
+|topology|7/36 19.4% [9.8, 35.0]|—|6|13|0.1671|
+|onset|21/36 58.3% [42.2, 72.9]|—|14|7|0.1892|
+|BARO|14/36 38.9% [24.8, 55.1]|—|—|—|—|
+|NSigma|13/36 36.1% [22.5, 52.4]|—|0|1|1.0000|
+|similar|11/36 30.6% [18.0, 46.9]|17/36 47.2% [32.0, 63.0]|4|7|0.5488|
 
 ##### datagen
 
@@ -990,12 +999,18 @@ reliable improvement.
 
 ### Root-cause service top-1
 
-| Method | Validation, 36 faults | Test, 36 faults |
-|---|---:|---:|
-| BARO, detected | 16/36 44.4% [29.5, 60.4] | 15/36 41.7% [27.1, 57.8] |
-| Similar cases, pinned base | 17/36 47.2% [32.0, 63.0] | 13/36 36.1% [22.5, 52.4] |
-| Similar cases, fine-tuned | 18/36 50.0% [34.5, 65.5] | 14/36 38.9% [24.8, 55.1] |
-| Fine-tuned vote + BARO | 20/36 55.6% [39.6, 70.5] | 16/36 44.4% [29.5, 60.4] |
+| Method | Validation, 36 faults | Test, 36 faults | Method only | BARO only | Exact p |
+|---|---:|---:|---:|---:|---:|
+| BARO, detected | 16/36 44.4% [29.5, 60.4] | 15/36 41.7% [27.1, 57.8] | — | — | — |
+| Similar cases, pinned base | 17/36 47.2% [32.0, 63.0] | 13/36 36.1% [22.5, 52.4] | 8 | 10 | 0.8145 |
+| Similar cases, fine-tuned | 18/36 50.0% [34.5, 65.5] | 14/36 38.9% [24.8, 55.1] | 9 | 10 | 1.0000 |
+| Fine-tuned vote + BARO | 20/36 55.6% [39.6, 70.5] | 16/36 44.4% [29.5, 60.4] | 10 | 9 | 1.0000 |
+
+**With 36 test cases, the one-case difference between fine-tuned fusion
+(16/36) and BARO (15/36) is not statistically significant** (two-sided
+exact McNemar p = 1.0000). Fusion alone was correct on 10 faults and
+BARO alone on 9. The paired counts and p-values use test predictions
+only. None of these three comparisons is significant at the 5% level.
 
 Brackets give marginal 95% Wilson intervals in percent. One test fault
 had no trigger and counts as a miss for all methods. Both votes search

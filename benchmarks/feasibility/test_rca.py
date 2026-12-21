@@ -218,3 +218,25 @@ def test_per_source_majority(tmp_path):
     ]
     majorities, _ = rca["training_stats"](train)
     assert majorities == {"a": (["a"], "a"), "b": (["b"], "b")}
+
+
+def test_exact_mcnemar_discordant_pairs():
+    win = ("a", ["a"], ["b", "a"])
+    loss = ("a", [], ["a"])
+    ties = [("a", ["a"], ["a"]), ("a", [], [])]
+    test = rca["mcnemar"]
+    assert test(ties) == dict(method_only=0, baro_only=0, p=1.0)
+    assert test([win] * 10 + [loss] * 9 + ties * 8 + ties[:1]) == dict(
+        method_only=10, baro_only=9, p=1.0
+    )
+    assert test([win] * 6 + ties)["p"] == 0.03125
+    assert test([loss] * 6 + [win])["p"] == test([win] * 6 + [loss])["p"] == 0.125
+
+
+def test_mcnemar_only_in_pooled_table(capsys):
+    label = dict(source="datagen", scenario="fault", root_cause_service="api", category="code")
+    preds = {"BARO": (["api"], None), "first": ([], None)}
+    rca["report"]("Detected", [(label, preds)], {})
+    output = capsys.readouterr().out
+    assert output.count("Exact p") == 1
+    assert "|0|1|1.0000|" in output

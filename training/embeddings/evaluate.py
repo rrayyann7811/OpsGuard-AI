@@ -118,6 +118,15 @@ def main(postmortems=False):
                         weight, grid = choose(rows)
                         report.update(weight=weight, validation_hits=grid)
                     result[part]["fusion"] = score(rows, weight)
+                if part == "test":
+                    paired = result[part]["mcnemar_vs_baro"] = {
+                        "similar": RCA["mcnemar"](rows)
+                    }
+                    if path:
+                        paired["fusion"] = RCA["mcnemar"](
+                            (target, fusion(similar, baro, weight), baro)
+                            for target, similar, baro in rows
+                        )
                 print(name, part, result[part], flush=True)
         finally:
             store.close()
