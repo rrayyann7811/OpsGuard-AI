@@ -82,3 +82,6 @@ Thumbs.db
 /datasets/raw/
 /models/opsguard-minilm-v1/
 /models/
+/training/llm/data/
+/training/llm/*.zip
+/training/llm/results.json

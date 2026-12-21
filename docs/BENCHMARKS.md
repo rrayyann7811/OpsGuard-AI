@@ -1335,3 +1335,72 @@ Sock Shop subset
 |event-only|40/80 50.0% [39.3, 60.7]|40/80 50.0% [39.3, 60.7]|30|6|6.9602e-05|
 |fine|51/80 63.8% [52.8, 73.4]|38/80 47.5% [36.9, 58.3]|38|3|1.0479e-08|
 |fusion|51/80 63.8% [52.8, 73.4]|—|38|3|1.0479e-08|
+
+## V3 Colab fine-tuning protocol
+
+The [Colab guide](../training/llm/README.md)
+covers the single-command export, training and importing results.json.
+The export verified 178 training, 36 validation and 116 held-out fault
+targets. Baselines have no root service and are excluded. Plain and hinted
+examples represent the same cases. Training hints use three-fold
+cross-fitting. Validation and test hints use the frozen ranker.
+One verified target per case supplies the service and category. Evidence
+is copied from observations and confidence 1.0 denotes target certainty,
+so generated confidence should not be treated as calibrated.
+
+The per-case predictions reproduce the simple-detector references.
+BARO and the ranker respectively scored 15/36 and 21/36 on the original
+test and 16/80 and 55/80 on datagen-only test_b. An undetected case
+remains a reference miss. The LLM sees the available observations for
+every supplied fault. This measures diagnosis given a case, independently
+of whether an alert would have been raised. Hybrid postmortem precision@3
+on 51 held-out queries remained 33.33% before and after the export changes.
+
+<!-- llm-v3-start -->
+## Colab LoRA evaluation
+
+Base model `unsloth/Llama-3.2-3B-Instruct`. One adapter trained on both prompt variants.
+Strict scoring requires the complete response to satisfy the original schema and evidence rules.
+Lenient scoring reads the first valid JSON object and checks only its root_cause_service against the candidates.
+Invalid answers count as misses in both modes. Brackets show 95% Wilson intervals.
+Paired columns and invalid counts are shown on separate lines, strict above lenient.
+Paired columns give wins/losses and two-sided exact McNemar p against the simple-detector references.
+Tests are unadjusted. Test B contains datagen only.
+
+Best validation checkpoint was epoch 3.
+
+### Original test
+
+| Method | Strict top-1 | Lenient top-1 | Invalid | vs BARO | vs ranker |
+|---|---|---|---|---|---|
+| base | 0/36 0.0% [0.0, 9.6] | 9/36 25.0% [13.8, 41.1] | 36<br>0 | 0/15, p = 6.1035e-05<br>7/13, p = 0.26318 | 0/21, p = 9.5367e-07<br>5/17, p = 0.016901 |
+| base + ranker hints | 0/36 0.0% [0.0, 9.6] | 11/36 30.6% [18.0, 46.9] | 36<br>0 | 0/15, p = 6.1035e-05<br>7/11, p = 0.48068 | 0/21, p = 9.5367e-07<br>4/14, p = 0.030884 |
+| tuned | 19/36 52.8% [37.0, 68.0] | 19/36 52.8% [37.0, 68.0] | 1<br>0 | 10/6, p = 0.4545<br>10/6, p = 0.4545 | 7/9, p = 0.80362<br>7/9, p = 0.80362 |
+| tuned + ranker hints | 22/36 61.1% [44.9, 75.2] | 22/36 61.1% [44.9, 75.2] | 0<br>0 | 10/3, p = 0.092285<br>10/3, p = 0.092285 | 5/4, p = 1<br>5/4, p = 1 |
+
+### Test B
+
+| Method | Strict top-1 | Lenient top-1 | Invalid | vs BARO | vs ranker |
+|---|---|---|---|---|---|
+| base | 0/80 0.0% [0.0, 4.6] | 26/80 32.5% [23.2, 43.4] | 80<br>0 | 0/16, p = 3.0518e-05<br>22/12, p = 0.12145 | 0/55, p = 5.5511e-17<br>6/35, p = 4.8736e-06 |
+| base + ranker hints | 0/80 0.0% [0.0, 4.6] | 25/80 31.2% [22.2, 42.1] | 80<br>0 | 0/16, p = 3.0518e-05<br>20/11, p = 0.14961 | 0/55, p = 5.5511e-17<br>5/35, p = 1.3826e-06 |
+| tuned | 32/80 40.0% [30.0, 51.0] | 33/80 41.2% [31.1, 52.2] | 1<br>0 | 26/10, p = 0.011331<br>27/10, p = 0.0076321 | 7/30, p = 0.00019108<br>7/29, p = 0.00031255 |
+| tuned + ranker hints | 41/80 51.2% [40.5, 61.9] | 42/80 52.5% [41.7, 63.1] | 1<br>0 | 30/5, p = 2.2362e-05<br>31/5, p = 1.2913e-05 | 4/18, p = 0.0043435<br>4/17, p = 0.0071974 |
+
+<!-- llm-v3-end -->
+
+**Interpretation.** On the original test the fine-tuned model scored 19/36
+alone and 22/36 with hints, against BARO at 15/36 and the ranker at 21/36.
+The hinted model's one-case lead over the ranker is not statistically
+significant (5 wins, 4 losses, exact p = 1). On datagen-only test_b,
+the fine-tuned model scored 32/80 alone and 41/80 with hints under strict
+scoring. Both significantly beat BARO (16/80) and lost to the ranker
+(55/80). The hinted model gained 4 cases and lost 18 against the ranker.
+It correctly overrode 4 wrong choices and incorrectly changed 17 correct
+choices. The remaining loss named the right service but repeated an
+evidence line. Lenient scoring recovers that answer (42/80) and shows
+that the zero-shot base model got 9/36 and 26/80 right despite failing
+strict parsing on every case. **The ranker should choose the root cause
+and the LLM should explain it.** Explanation quality remains untested.
+Every training target had confidence 1.0, so the LLM's confidence field
+is meaningless as an estimate of correctness.
