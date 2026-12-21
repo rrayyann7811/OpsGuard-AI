@@ -113,3 +113,28 @@ def test_export(monkeypatch):
     )
     assert "ranker" not in plain and "Ranker estimates" in hinted["input"]
     assert s.parse(json.dumps(plain["output"]), plain["input"])
+
+
+def test_lenient_first_object():
+    valid = '{"root_cause_service":"a"}'
+    wrapped = "Answer {bad}\n```json\n" + valid + "\n``` done"
+    assert s.parse(wrapped, TEXT) is None
+    assert s.parse_answer(wrapped, TEXT) == {"root_cause_service": "a"}
+    assert (
+        s.parse_answer('{"root_cause_service":"b"}' + valid, TEXT)["root_cause_service"]
+        == "b"
+    )
+    for bad in [
+        "",
+        "{}",
+        '{"root_cause_service":"other"}',
+        '{"root_cause_service":true}',
+    ]:
+        assert s.parse_answer(bad, TEXT) is None
+    assert s.parse_answer("{}" + valid, TEXT) is None
+
+
+def test_lenient_evidence():
+    repeated = json.dumps(ANSWER | {"evidence": ["b slow", "b slow"]})
+    assert s.parse(repeated, TEXT) is None
+    assert s.parse_answer(repeated, TEXT)["root_cause_service"] == "a"

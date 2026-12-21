@@ -94,3 +94,18 @@ category, 2–4 distinct verbatim observation lines and numeric confidence
 in [0,1]. Invalid outputs count as misses. Reported intervals are 95%
 Wilson, paired p values are two-sided exact McNemar without multiplicity
 adjustment. Do not use test scores to select checkpoints or prompts.
+
+### Saved Llama 3.2 3B run
+
+The best validation checkpoint was epoch 3. The local adapter and
+tokenizer are in `models/opsguard-rca-lora/` (gitignored). To restore
+them from the trusted Colab download on a fresh checkout, run
+`unzip -n ~/Downloads/adapter.zip -d models/opsguard-rca-lora/`.
+Use the matching Llama base model with this adapter. Keep the weights
+and raw results out of git.
+
+The importer also reports lenient top-1 beside strict top-1. It reads
+the first valid JSON object in each saved response and scores only the
+listed service. It ignores surrounding prose and evidence errors and
+never searches later objects for a better answer. The strict score
+remains the measure of complete output compliance.

@@ -84,7 +84,26 @@ def paired(hits, ref):
     return dict(wins=a, losses=b, p=p)
 
 
-def score(folder, result):
+def reject_constant(value):
+    raise ValueError("Non-JSON constant " + value)
+
+
+def parse_answer(raw, text):
+    """Score only the service from the first JSON object, without cherry-picking."""
+    decoder = json.JSONDecoder(object_pairs_hook=unique, parse_constant=reject_constant)
+    for offset, char in enumerate(raw):
+        if char != "{":
+            continue
+        try:
+            obj, _ = decoder.raw_decode(raw, offset)
+        except (ValueError, RecursionError):
+            continue
+        candidates = text.splitlines()[0].removeprefix("Candidates: ").split(", ")
+        return obj if obj.get("root_cause_service") in candidates else None
+    return None
+
+
+def score(folder, result, parser=parse):
     if result["model"] not in MODELS or result["digest"] != fingerprint(folder):
         raise ValueError("Wrong model or test data")
     if set(result["outputs"]) != set(MODES):
@@ -110,7 +129,7 @@ def score(folder, result):
             ):
                 raise ValueError("Incomplete generations")
             inputs = read(folder, "test_hints") if mode.endswith("_hints") else rows
-            parsed = [parse(raw[i], inputs[i]["input"]) for i in ids]
+            parsed = [parser(raw[i], inputs[i]["input"]) for i in ids]
             hits = [
                 (p or {}).get("root_cause_service") == truth[i]
                 for p, i in zip(parsed, ids)
