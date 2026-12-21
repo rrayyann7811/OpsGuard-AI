@@ -230,6 +230,7 @@ describe('live incident experience', () => {
   it('details expose actual evidence and paginated event history', async () => {
     await act(async () => root.render(<IncidentDetails id="incident-1" />));
     await flush();
+    expect(host.textContent).not.toContain('Predicted root cause');
     expect(host.textContent).toContain('Event event-1');
     expect(host.textContent).toContain('HTTP 502');
     expect(host.textContent).toContain('AI reports are read-only hypotheses');
@@ -368,4 +369,37 @@ it('renders non-HTTP events and registered services', async () => {
   expect(host.textContent).toContain('hdfs-node');
   expect(host.textContent).not.toContain('HTTP ');
   expect(host.textContent).not.toContain('Request ');
+});
+
+it('labels ranked root cause predictions and category confidence', async () => {
+  const predicted = {
+    ...incident,
+    root_cause_prediction: {
+      label: 'predicted',
+      evidence: 'events_only',
+      services: ['order-service', 'payment-service', 'user-service'].map((service_name, i) => ({
+        service_name,
+        confidence: 0.8 - i * 0.3,
+      })),
+      category: 'network',
+      confidence: 0.72,
+    },
+  };
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) => ({
+      ok: true,
+      json: async () =>
+        url.endsWith('/incident-1') ? { incident: predicted } : { items: [], total: 0 },
+    })),
+  );
+  await act(async () => root.render(<IncidentDetails id="incident-1" />));
+  await flush();
+  const section = host.querySelector('[aria-label="Predicted root cause"]')!;
+  expect(section.textContent).toMatch(/network.*72% confidence/i);
+  expect([...section.querySelectorAll('li')].map((el) => el.textContent)).toEqual([
+    'order-service · 80% confidence',
+    'payment-service · 50% confidence',
+    'user-service · 20% confidence',
+  ]);
 });

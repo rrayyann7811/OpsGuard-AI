@@ -114,3 +114,15 @@ The new baseline occurrence mean was 15 (10–20), versus 12 (12–12).
 These are whole-run diagnostics on different samples. Keep the held-out
 RCA benchmark unchanged. For training, generate fresh runs and check count
 distributions by scenario and service before treating counts as a safe feature.
+
+### Batch 5000 leakage check
+
+The indexed 100 runs include 20 baselines and 80 faults. The leakage
+checker passed. Most errors, first error and most non-dependency errors
+each identified 24/80 roots (30%). Roots were payment-service 31,
+order-service 28 and user-service 21. The noisiest baseline had 50
+occurrences including metadata.count. Five faults were at or below that
+level (5013, 5034, 5039, 5060, 5092). Counting persisted rows instead,
+eight faults had at most the baseline maximum of 34 rows. None of the
+three stop conditions fired. All 100 runs, including weak faults, are
+held out exclusively in test_b.

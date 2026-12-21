@@ -12,26 +12,8 @@ from leakage_check import predict
 
 DATA = ROOT / "datasets"
 CACHE = DATA / "generated/rca-cache"
-# Longest path from entry after collapsing the order/payment cycle.
-# Sock Shop shipping publishes through RabbitMQ to queue-master.
-DEPTH = {
-    "rabbitmq": 3,
-    "queue-master": 4,
-    "order-service": 0,
-    "payment-service": 0,
-    "user-service": 1,
-    "front-end": 0,
-    "orders": 1,
-    "user": 2,
-    "carts": 2,
-    "catalogue": 1,
-    "shipping": 2,
-    "payment": 2,
-    "orders-db": 2,
-    "user-db": 3,
-    "carts-db": 3,
-    "catalogue-db": 2,
-}
+from app.root_cause import DEPTH
+
 FIELDS = ("error_rate", "p95_ms")
 
 
@@ -47,9 +29,9 @@ def load(path):
     ]
 
 
-def features(events, metrics):
+def features(events, metrics, detector=None):
     """Observation-only text. Never take a case path or a label."""
-    start = detect(events, metrics)
+    start = (detector or detect)(events, metrics)
     changes = defaultdict(list)
     if start is not None:
         for (service, field), values in sorted(series(metrics, start).items()):
@@ -104,7 +86,7 @@ def onset(data):
     return sorted(hits, key=lambda s: (*hits[s], s))
 
 
-def library(method, data):
+def library(method, data, with_scores=False):
     import pandas as pd
     from RCAEval.e2e import nsigma
     from RCAEval.e2e.baro import baro
@@ -116,11 +98,17 @@ def library(method, data):
     )
     df["time"] = df.index
     if not (df.time.lt(0).any() and df.time.ge(0).any()):
-        return []
+        return ([], {}) if with_scores else []
     result = {"BARO": baro, "NSigma": nsigma}[method](
         df, inject_time=0, dataset="causalrca-sock-shop"
     )
-    return list(dict.fromkeys(k.split("_")[0] for k in result["ranks"]))
+    services = list(dict.fromkeys(k.split("_")[0] for k in result["ranks"]))
+    if with_scores:
+        scores = {}
+        for key in result["ranks"]:
+            scores.setdefault(key.split("_")[0], result["scores"][key])
+        return services, scores
+    return services
 
 
 def vote(labels):
@@ -130,7 +118,7 @@ def vote(labels):
     )
 
 
-def index(train, model_path=None):
+def index(train, model_path=None, detector=None):
     from app.knowledge_store import KnowledgeStore
     from app.knowledge_documents import HistoricalIncident
     from app.config import Settings
@@ -149,7 +137,7 @@ def index(train, model_path=None):
     )
     docs = []
     for i, (path, label) in enumerate(train):
-        text = features(*load(path))
+        text = features(*load(path), detector=detector)
         docs.append(
             HistoricalIncident(
                 id=f"case{i}",
@@ -163,9 +151,13 @@ def index(train, model_path=None):
         )
     store.index(docs)
 
-    def search(events, metrics, *, neighbors=False):
+    def search(events, metrics, *, neighbors=False, exclude=None):
         hits = store.search(
-            features(events, metrics), top_k=5, min_score=0, ranking="hybrid"
+            features(events, metrics, detector),
+            exclude_id=None if exclude is None else f"case{exclude}",
+            top_k=5,
+            min_score=0,
+            ranking="hybrid",
         )
         if len(hits) != 5:
             raise ValueError(f"Expected five hits, got {len(hits)}")
@@ -502,10 +494,27 @@ def run(plugins=None):
 
 
 if __name__ == "__main__":
-    if "--embeddings" in sys.argv[1:]:
+    import argparse
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--detector",
+        choices=("simple", "isolation", "both"),
+        help="Run the v3 held-out comparison",
+    )
+    mode.add_argument("--embeddings", action="store_true")
+    parser.add_argument("--postmortems", action="store_true")
+    args = parser.parse_args()
+    if args.detector:
+        sys.path.insert(0, str(ROOT))
+        from training.ranker.evaluate import compare
+
+        compare(args.detector)
+    elif args.embeddings:
         sys.path.insert(0, str(ROOT / "training/embeddings"))
         from evaluate import main
 
-        main("--postmortems" in sys.argv)
+        main(args.postmortems)
     else:
         run()

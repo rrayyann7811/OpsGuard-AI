@@ -1,3 +1,4 @@
+import logging
 import asyncio
 import hashlib
 import hmac
@@ -331,7 +332,16 @@ def list_incidents(page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, 
 
 @router.get("/incidents/{incident_id}")
 def detail(incident_id: UUID, db: Session = Depends(get_db)):
-    return {"incident": incident_json(find(db, incident_id))}
+    row = find(db, incident_id)
+    result = incident_json(row)
+    if get_settings().root_cause_ranker_enabled:
+        from app.root_cause import incident_prediction
+        try:
+            result["root_cause_prediction"] = incident_prediction(db, row)
+        except Exception as exc:
+            logging.getLogger(__name__).warning("Root cause prediction unavailable (%s)", type(exc).__name__)
+            result["root_cause_prediction"] = None
+    return {"incident": result}
 
 
 @router.get("/incidents/{incident_id}/events")

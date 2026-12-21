@@ -2,6 +2,13 @@ import { publicDemoData } from './public-demo';
 import { isPublicDemo } from './runtime-mode';
 import { apiUrl } from './health';
 export type Incident = {
+  root_cause_prediction?: {
+    label: 'predicted';
+    evidence: 'events_only';
+    services: { service_name: string; confidence: number }[];
+    category: string;
+    confidence: number;
+  } | null;
   id: string;
   service_name: string;
   title: string;

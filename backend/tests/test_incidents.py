@@ -595,3 +595,21 @@ def test_backfill_batches(api, capsys):
                 assert last.evidence == {"nested": [last.message], "attributes": {"password": "[REDACTED]"}}
             else:
                 assert incident.error_message == last.message == last.evidence["nested"][0] == raw
+
+
+def test_optional_ranker(api):
+    client, _, settings = api
+    url = "/api/incidents/" + post(client)["incident"]["id"]
+    assert "root_cause_prediction" not in client.get(url).json()["incident"]
+    settings.root_cause_ranker_enabled = True
+    with patch("app.root_cause.load_bundle", side_effect=FileNotFoundError):
+        assert client.get(url).json()["incident"]["root_cause_prediction"] is None
+    result = {"services": [{"service_name": "payment-service", "confidence": .8}],
+              "category": "dependency", "confidence": .6}
+    with patch("app.root_cause.load_bundle", return_value={"kinds": ["PaymentFailure"]}), \
+         patch("app.root_cause.predict", return_value=result) as predict:
+        prediction = client.get(url).json()["incident"]["root_cause_prediction"]
+        assert prediction == dict(result, label="predicted", evidence="events_only")
+        rows = predict.call_args.args[1]
+        assert len(rows) == 3
+        assert rows["payment-service"]["type:PaymentFailure"] == 1
