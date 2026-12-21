@@ -138,3 +138,83 @@ def test_download_resume_and_checksum(tmp_path, monkeypatch):
     fetch(14590730)
     fetch(14590730)
     assert len(calls) == 2 and (tmp_path / "RE2-SS.zip").read_bytes() == b"abc"
+
+
+def window(t, latency=1, service="api"):
+    return dict(
+        timestamp=convert["stamp"](t),
+        service_name=service,
+        seconds=10,
+        requests=20,
+        error_rate=1,
+        p95_ms=latency,
+    )
+
+
+def test_detector_strict_threshold_per_service_and_no_lookahead():
+    rows = [window(0, 1), window(10, 3), window(20, 5), window(0, 200, "other")]
+    assert rca["detect"]([], rows) is None
+    assert (
+        rca["detect"]([], list(reversed(rows + [window(30, 12), window(40, 1000)])))
+        == 30
+    )
+    assert rca["detect"]([], [window(0), window(10), window(20, 1.01)]) == 20
+    assert (
+        rca["detect"]([], [window(0), window(10), dict(window(20, 50), seconds=5)])
+        is None
+    )
+
+
+def test_detect_uses_only_server_errors():
+    rows = [window(i) for i in (0, 10, 20)]
+    event = dict(
+        metadata=dict(timestamp=convert["stamp"](21)),
+        service_name="api",
+        http_status=404,
+    )
+    assert rca["detect"]([event], rows) is None
+    assert rca["detect"]([dict(event, http_status=503)], rows) == 20
+    assert (
+        convert["event"](
+            dict(
+                level="",
+                message='{"statusCode":503}',
+                timestamp="1705824258014339936",
+                container_name="orders",
+            ),
+            "x",
+            1,
+        )["http_status"]
+        == 503
+    )
+
+
+def test_never_detected_and_source_reports(capsys):
+    predictions = rca["predictions"]([], [], None, (["api"], "code"), ["BARO"], None)
+    assert all(v == ([], None) for v in predictions.values())
+    label = dict(
+        source="datagen", scenario="fault", root_cause_service="api", category="code"
+    )
+    rca["report"]("Detected", [(label, predictions)], {"datagen": {"a", "b", "c"}})
+    text = capsys.readouterr().out
+    assert (
+        "Top 3" not in text
+        and "33.3%" in text
+        and "|most|0/1 0.0% [0.0, 79.3]|—|" in text
+    )
+    rca["report"](
+        "Oracle",
+        [(dict(label, source="rcaeval"), predictions)],
+        {"rcaeval": set("abcde")},
+    )
+    assert "20.0%|60.0%" in capsys.readouterr().out
+
+
+def test_per_source_majority(tmp_path):
+    for name in ("metrics", "events"):
+        (tmp_path / (name + ".jsonl")).write_text("")
+    train = [
+        (tmp_path, dict(source=s, root_cause_service=s, category=s)) for s in "aab"
+    ]
+    majorities, _ = rca["training_stats"](train)
+    assert majorities == {"a": (["a"], "a"), "b": (["b"], "b")}

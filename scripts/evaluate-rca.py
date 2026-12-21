@@ -4,7 +4,7 @@ import sys, json, hashlib, math, asyncio
 from datetime import datetime
 from collections import Counter, defaultdict
 from pathlib import Path
-from statistics import mean, pstdev
+from statistics import mean, pstdev, median
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / p) for p in ("backend", "datagen")]
@@ -178,8 +178,55 @@ def interval(k, n):
     return f"{k}/{n} {100*k/n:.1f}% [{100*max(0,center-half):.1f}, {100*min(1,center+half):.1f}]"
 
 
-def report(results):
+def detect(events, metrics):
+    """Return the first anomalous full window's start without consulting labels."""
+    failures = Counter()
+    origins = {}
+    for row in metrics:
+        service = row["service_name"]
+        time = datetime.fromisoformat(row["timestamp"]).timestamp()
+        origins[service] = min(origins.get(service, time), time)
+    for event in events:
+        service = event["service_name"]
+        if service not in origins or not 500 <= (event.get("http_status") or 0) < 600:
+            continue
+        meta = event["metadata"]
+        time = datetime.fromisoformat(meta["timestamp"]).timestamp()
+        failures[service, math.floor((time - origins[service]) / 10)] += meta.get(
+            "count", 1
+        )
+    history = defaultdict(list)
+    for row in sorted(metrics, key=lambda r: datetime.fromisoformat(r["timestamp"])):
+        if row["seconds"] != 10:
+            continue
+        service = row["service_name"]
+        time = datetime.fromisoformat(row["timestamp"]).timestamp()
+        count = failures[service, round((time - origins[service]) / 10)]
+        rate = count / row["requests"] if row["requests"] else None
+        for signal, value in (("5xx", rate), ("p95", row["p95_ms"])):
+            if value is None:
+                continue
+            past = history[service, signal]
+            if len(past) >= 2 and value > mean(past) + 3 * pstdev(past):
+                return time
+            past.append(value)
+    return None
+
+
+def training_stats(train):
+    labels = defaultdict(list)
+    candidates = defaultdict(set)
+    for path, label in train:
+        source = label["source"]
+        labels[source].append(label)
+        for stream in load(path):
+            candidates[source].update(row["service_name"] for row in stream)
+    return {source: vote(rows) for source, rows in labels.items()}, candidates
+
+
+def report(mode, results, candidates):
     groups = defaultdict(list)
+    print(f"\n#### {mode}\n")
     for label, preds in results:
         for group in [
             "All",
@@ -188,21 +235,76 @@ def report(results):
         ]:
             groups[group].append((label, preds))
     for group, rows in groups.items():
-        print(f"\n#### {group}\n\n|Method|Top 1|Top 3|Category|\n|---|---|---|---|")
-        for method in rows[0][1]:
-            scores = [0, 0, 0]
-            for label, preds in rows:
-                services, cat = preds[method]
-                for j, k in enumerate((1, 3)):
-                    scores[j] += label["root_cause_service"] in services[:k]
-                scores[2] += cat == label["category"]
+        top3 = group.startswith("rcaeval")
+        print(f"\n##### {group}\n")
+        print("|Method|Top 1|" + ("Top 3|" if top3 else "") + "Category|")
+        print("|---|---|" + ("---|" if top3 else "") + "---|")
+        if group in candidates:
+            n = len(candidates[group])
             print(
-                "|"
-                + method
-                + "|"
-                + "|".join(interval(k, len(rows)) for k in scores)
-                + "|"
+                f"|Random (N={n})|{1/n:.1%}|" + (f"{3/n:.1%}|" if top3 else "") + "—|"
             )
+        for method in rows[0][1]:
+            cells = [method]
+            for k in ([1, 3] if top3 else [1]):
+                hits = sum(
+                    label["root_cause_service"] in preds[method][0][:k]
+                    for label, preds in rows
+                )
+                cells.append(interval(hits, len(rows)))
+            cat_hits = sum(
+                label["category"] == preds[method][1] for label, preds in rows
+            )
+            cells.append(
+                interval(cat_hits, len(rows))
+                if method in ("majority", "similar")
+                else "—"
+            )
+            print("|" + "|".join(cells) + "|")
+
+
+def predictions(events, metrics, start, majority, methods, search):
+    if start is None:
+        return {
+            name: ([], None)
+            for name in [
+                *predict([]),
+                "majority",
+                "topology",
+                "onset",
+                *methods,
+                "similar",
+            ]
+        }
+    data = series(metrics, start)
+    latency = onset({key: v for key, v in data.items() if key[1] == "p95_ms"})
+    suspects = set(latency) | {x["service_name"] for x in events}
+    topo = sorted(suspects, key=lambda s: (-DEPTH.get(s, 0), s))
+    preds = {k: ([v] if v else [], None) for k, v in predict(events).items()}
+    preds.update(
+        majority=(majority[0][:1], majority[1]),
+        topology=(topo[:3], None),
+        onset=(onset(data)[:3], None),
+    )
+    for name in methods:
+        preds[name] = (library(name, data)[:3], None)
+    preds["similar"] = search(events)
+    return preds
+
+
+def delays(rows):
+    print("|Source|Detected|Early|Never|Median seconds|Range seconds|")
+    print("|---|---|---|---|---|---|")
+    for source, values in rows.items():
+        observed = [d for d in values if d is not None]
+        stats = (
+            f"{median(observed):.2f}|{min(observed):.2f} to {max(observed):.2f}"
+            if observed
+            else "—|—"
+        )
+        print(
+            f"|{source}|{len(observed)}/{len(values)}|{sum(d<0 for d in observed)}|{len(values)-len(observed)}|{stats}|"
+        )
 
 
 def optional_prediction(method, path, cache, name):
@@ -270,8 +372,8 @@ def run(plugins=None):
     test = list(cases("test"))
     cache = CACHE / digest.hexdigest()
     cache.mkdir(parents=True, exist_ok=True)
-    majority, category = vote([l for _, l in train])
-    print("Training majority", majority[0], category, file=sys.stderr)
+    majorities, candidates = training_stats(train)
+    print(majorities, candidates, file=sys.stderr)
     try:
         from RCAEval.e2e import nsigma
         from RCAEval.e2e.baro import baro
@@ -283,47 +385,55 @@ def run(plugins=None):
     cache = cache / ("library" if methods else "core")
     cache.mkdir(exist_ok=True)
     search = None
-    results = []
+    results = {"Detected": [], "Oracle": []}
+    timing = defaultdict(list)
     for path, label in test:
-        file = cache / (path.name + ".json")
-        if file.exists():
-            preds = json.loads(file.read_text())
-        else:
-            events, metrics = load(path)
-            data = series(
-                metrics, datetime.fromisoformat(label["fault_start"]).timestamp()
-            )
-            early = onset(data)
-            latency = onset({key: v for key, v in data.items() if key[1] == "p95_ms"})
-            suspects = set(latency) | {x["service_name"] for x in events}
-            topo = sorted(suspects, key=lambda s: (-DEPTH.get(s, 0), s))
-            preds = {
-                k: ([v] if v else [], category) for k, v in predict(events).items()
-            }
-            preds.update(
-                majority=(majority[:1], category),
-                topology=(topo[:3], category),
-                onset=(early[:3], category),
-            )
-            for name in methods:
-                preds[name] = (library(name, data)[:3], category)
-            if search is None:
-                search = index(train)
-            preds["similar"] = search(events)
-            tmp = file.with_suffix(".tmp")
-            tmp.write_text(json.dumps(preds))
-            tmp.replace(file)
-        for name, method in (plugins or {}).items():
-            preds[name] = optional_prediction(method, path, cache, name)
-        results.append((label, preds))
+        events, metrics = load(path)
+        detected = detect(events, metrics)
+        oracle = datetime.fromisoformat(label["fault_start"]).timestamp()
+        for group in ("All", label["source"]):
+            timing[group].append(None if detected is None else detected - oracle)
+        for mode, start in (("Detected", detected), ("Oracle", oracle)):
+            folder = cache / mode
+            folder.mkdir(exist_ok=True)
+            file = folder / (path.name + ".json")
+            if file.exists():
+                preds = json.loads(file.read_text())
+            else:
+                if search is None:
+                    search = index(train)
+                preds = predictions(
+                    events, metrics, start, majorities[label["source"]], methods, search
+                )
+                tmp = file.with_suffix(".tmp")
+                tmp.write_text(json.dumps(preds))
+                tmp.replace(file)
+            for name, method in (plugins or {}).items():
+                preds[name] = (
+                    optional_prediction(method, path, folder, name)
+                    if start is not None
+                    else ([], None)
+                )
+            results[mode].append((label, preds))
     for name in plugins or {}:
-        if any(not p[name] for _, p in results):
-            for _, p in results:
-                p.pop(name, None)
+        if any(p[name] is None for rows in results.values() for _, p in rows):
+            for rows in results.values():
+                for _, p in rows:
+                    p.pop(name, None)
     for name in ("Ollama", "Codex"):
-        if name not in results[0][1]:
+        if name not in results["Detected"][0][1]:
             print(f"{name} pending (not run).\n")
-    report(results)
+    print("**First flagged window start relative to injection**\n")
+    delays(timing)
+    print("\n**Alert availability at window close relative to injection**\n")
+    delays(
+        {
+            group: [None if d is None else d + 10 for d in values]
+            for group, values in timing.items()
+        }
+    )
+    for mode, rows in results.items():
+        report(mode, rows, candidates)
 
 
 if __name__ == "__main__":

@@ -44,7 +44,9 @@ def event(row, case, i):
         if re.search("upstream|connection refused", msg, re.I)
         else "LogError"
     )
+    status = re.search(r'(?i)\bstatus(?:code)?[" :=]+(5\d\d)\b', msg)
     return EventV2(
+        http_status=int(status[1]) if status else None,
         event_id=uid,
         schema_version="2",
         service_name=row["container_name"],
@@ -62,7 +64,8 @@ def convert(z, prefix):
     case = f"ss-{fault}-{n}"
     dest = OUT / case
     dest.mkdir(exist_ok=True, parents=True)
-    start = int(z.read(prefix + "/inject_time.txt"))
+    # Use the observation clock even when injection is off the bucket grid.
+    start = int(float(next(records(z, prefix + "/metrics.csv"))["time"]))
     totals, errors = Counter(), Counter()
     with (dest / "events.jsonl").open("w") as out:
         for i, row in enumerate(records(z, prefix + "/logs.csv")):
@@ -117,7 +120,7 @@ def convert(z, prefix):
         root_cause_service=root,
         root_cause_component=scenario,
         category="capacity" if scenario in ("cpu", "mem", "disk") else "network",
-        fault_start=stamp(start),
+        fault_start=stamp(int(z.read(prefix + "/inject_time.txt"))),
         fault_end=stamp(max(int(float(r["time"])) for r in buckets[max(buckets)]) + 1),
         seed=int(n),
         notes="RE2-SS replicate as seed; end of observation as fault_end",
