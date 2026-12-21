@@ -84,6 +84,7 @@ class KnowledgeStore:
     def status(self):
         with self.lock:
             try:
+                name, revision = getattr(self.embedder, "identity", (self.settings.embedding_model, self.settings.embedding_revision))
                 exists = self.collection()
                 points = self.points() if exists else []
                 docs = {point.payload["document_id"] for point in points}
@@ -92,13 +93,13 @@ class KnowledgeStore:
                     "collection": self.settings.qdrant_collection, "indexed_incidents": len(docs), "indexed_chunks": len(points),
                     "source_count": len({p.payload['document']['source_ref'] for p in points}),
                     "last_indexed_at": max((p.payload["indexed_at"] for p in points), default=None),
-                    "embedding_model": self.settings.embedding_model, "embedding_revision": self.settings.embedding_revision,
+                    "embedding_model": name, "embedding_revision": revision,
                     "dimension": self.settings.embedding_dimension, "embedding_loaded": self.embedder.model is not None,
                     "default_ranking": "hybrid",
                     "message": ("Search index and local model available." if self.embedder.model is not None else "Search index available; the model loads on first search.") if points else "Run the authorized local indexing command."}
             except Exception:
                 return {"status": "unavailable", "mode": "server" if self.settings.qdrant_url else "embedded-local",
-                        "collection": self.settings.qdrant_collection, "embedding_model": self.settings.embedding_model,
+                        "collection": self.settings.qdrant_collection, "embedding_model": "local" if self.settings.embedding_model_path else self.settings.embedding_model,
                         "dimension": self.settings.embedding_dimension, "indexed_incidents": None, "indexed_chunks": None,
                         "source_count": None, "last_indexed_at": None, "embedding_loaded": False,
                         "message": "Knowledge index unavailable, incompatible, or locked. Incident monitoring remains available."}

@@ -47,20 +47,33 @@ def load(path):
     ]
 
 
-def features(events):
-    examples = {}
+def features(events, metrics):
+    """Observation-only text. Never take a case path or a label."""
+    start = detect(events, metrics)
+    changes = defaultdict(list)
+    if start is not None:
+        for (service, field), values in sorted(series(metrics, start).items()):
+            before = [v for t, v in values.items() if t < 0]
+            after = [v for t, v in values.items() if t >= 0]
+            if before and after:
+                delta = mean(after) - mean(before)
+                changes[service].append(
+                    f"errors {100*delta:+.1f}pp"
+                    if field == "error_rate"
+                    else f"p95 {delta:+.0f}ms"
+                )
     counts = Counter()
-    for x in events:
-        key = x["service_name"], x["error_type"]
-        examples.setdefault(key, x["message"][:100])
-        counts[key] += x["metadata"].get("count", 1)
-    return (
-        "\n".join(
-            f"{s} {kind} x{count} {examples[s,kind]}"
-            for (s, kind), count in counts.most_common()
-        )
-        or "No logged errors"
-    )
+    first = {}
+    for e in sorted(events, key=lambda x: x["metadata"]["timestamp"]):
+        key = e["service_name"], e["error_type"]
+        counts[key] += e["metadata"].get("count", 1)
+        first.setdefault(key, " ".join(e["message"].split())[:90])
+    lines = [f"{s} {' '.join(changes[s])}" for s in sorted(changes)]
+    if start is None:
+        lines.append("No detected change")
+    lines.extend(f"{s} {kind} x{n}" for (s, kind), n in sorted(counts.items()))
+    lines.extend(dict.fromkeys(first.values()))
+    return "\n".join(lines) or "No logged errors"
 
 
 def series(metrics, start):
@@ -117,19 +130,26 @@ def vote(labels):
     )
 
 
-def index(train):
+def index(train, model_path=None):
     from app.knowledge_store import KnowledgeStore
     from app.knowledge_documents import HistoricalIncident
     from app.config import Settings
     from qdrant_client import QdrantClient
 
     store = KnowledgeStore(
-        Settings(_env_file=None, knowledge_semantic_min_score=-1),
+        Settings(
+            _env_file=None,
+            embedding_model_path=model_path,
+            embedding_model=Settings.model_fields["embedding_model"].default,
+            embedding_revision=Settings.model_fields["embedding_revision"].default,
+            embedding_local_only=True,
+            knowledge_semantic_min_score=-1,
+        ),
         client=QdrantClient(":memory:"),
     )
     docs = []
     for i, (path, label) in enumerate(train):
-        text = features(load(path)[0])
+        text = features(*load(path))
         docs.append(
             HistoricalIncident(
                 id=f"case{i}",
@@ -143,13 +163,16 @@ def index(train):
         )
     store.index(docs)
 
-    def search(events):
-        hits = store.search(features(events), top_k=5, min_score=0, ranking="hybrid")
+    def search(events, metrics, *, neighbors=False):
+        hits = store.search(
+            features(events, metrics), top_k=5, min_score=0, ranking="hybrid"
+        )
         if len(hits) != 5:
             raise ValueError(f"Expected five hits, got {len(hits)}")
-        return vote([train[int(h["incident"]["id"][4:])][1] for h in hits])
+        ids = [int(h["incident"]["id"][4:]) for h in hits]
+        return ids if neighbors else vote([train[i][1] for i in ids])
 
-    return search
+    return search, store
 
 
 def llm(adapter, bundle, parse, **kwargs):
@@ -224,6 +247,20 @@ def training_stats(train):
     return {source: vote(rows) for source, rows in labels.items()}, candidates
 
 
+def mcnemar(rows):
+    """Exact two-sided McNemar for paired top-1 predictions vs BARO."""
+    wins = losses = 0
+    for target, ranking, baro in rows:
+        hit = target in ranking[:1]
+        reference = target in baro[:1]
+        wins += hit and not reference
+        losses += reference and not hit
+    n = wins + losses
+    # Under the null each discordant case favors either method with p=1/2.
+    tail = sum(math.comb(n, i) for i in range(min(wins, losses) + 1))
+    return dict(method_only=wins, baro_only=losses, p=min(1.0, 2 * tail / 2**n))
+
+
 def report(mode, results, candidates):
     groups = defaultdict(list)
     print(f"\n#### {mode}\n")
@@ -237,8 +274,15 @@ def report(mode, results, candidates):
     for group, rows in groups.items():
         top3 = group.startswith("rcaeval")
         print(f"\n##### {group}\n")
-        print("|Method|Top 1|" + ("Top 3|" if top3 else "") + "Category|")
-        print("|---|---|" + ("---|" if top3 else "") + "---|")
+        paired = group == "All" and "BARO" in rows[0][1]
+        extra = "Method only|BARO only|Exact p|" if paired else ""
+        print("|Method|Top 1|" + ("Top 3|" if top3 else "") + "Category|" + extra)
+        print(
+            "|---|---|"
+            + ("---|" if top3 else "")
+            + "---|"
+            + ("---|" * 3 if paired else "")
+        )
         if group in candidates:
             n = len(candidates[group])
             print(
@@ -260,6 +304,25 @@ def report(mode, results, candidates):
                 if method in ("majority", "similar")
                 else "—"
             )
+            if paired:
+                if method == "BARO":
+                    cells.extend(["—"] * 3)
+                else:
+                    test = mcnemar(
+                        (
+                            label["root_cause_service"],
+                            preds[method][0],
+                            preds["BARO"][0],
+                        )
+                        for label, preds in rows
+                    )
+                    cells.extend(
+                        [
+                            str(test["method_only"]),
+                            str(test["baro_only"]),
+                            f"{test['p']:.4f}",
+                        ]
+                    )
             print("|" + "|".join(cells) + "|")
 
 
@@ -288,7 +351,7 @@ def predictions(events, metrics, start, majority, methods, search):
     )
     for name in methods:
         preds[name] = (library(name, data)[:3], None)
-    preds["similar"] = search(events)
+    preds["similar"] = search(events, metrics)
     return preds
 
 
@@ -401,7 +464,7 @@ def run(plugins=None):
                 preds = json.loads(file.read_text())
             else:
                 if search is None:
-                    search = index(train)
+                    search, store = index(train)
                 preds = predictions(
                     events, metrics, start, majorities[label["source"]], methods, search
                 )
@@ -415,6 +478,8 @@ def run(plugins=None):
                     else ([], None)
                 )
             results[mode].append((label, preds))
+    if search is not None:
+        store.close()
     for name in plugins or {}:
         if any(p[name] is None for rows in results.values() for _, p in rows):
             for rows in results.values():
@@ -437,4 +502,10 @@ def run(plugins=None):
 
 
 if __name__ == "__main__":
-    run()
+    if "--embeddings" in sys.argv[1:]:
+        sys.path.insert(0, str(ROOT / "training/embeddings"))
+        from evaluate import main
+
+        main("--postmortems" in sys.argv)
+    else:
+        run()

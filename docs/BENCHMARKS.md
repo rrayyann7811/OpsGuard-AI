@@ -424,22 +424,31 @@ Codex pending (not run).
 |datagen|17/18|1|1|4.77|-0.73 to 6.98|
 |rcaeval|18/18|17|0|-675.00|-690.00 to 10.00|
 
+The pooled tables compare each method with BARO in the same mode on
+the same 36 test faults. “Method only” and “BARO only” count cases where
+just that predictor got the top-1 service right. The exact two-sided
+McNemar test conditions on these disagreements. Under the null, each
+side wins with probability 0.5. We double the smaller inclusive binomial
+tail, capped at 1, and report 1 if there are no disagreements. P-values
+are unadjusted for multiple comparisons. Random expectations have no
+paired predictions.
+
 #### Detected
 
 
 ##### All
 
-|Method|Top 1|Category|
-|---|---|---|
-|most|5/36 13.9% [6.1, 28.7]|—|
-|first|3/36 8.3% [2.9, 21.8]|—|
-|non_dependency|5/36 13.9% [6.1, 28.7]|—|
-|majority|6/36 16.7% [7.9, 31.9]|13/36 36.1% [22.5, 52.4]|
-|topology|7/36 19.4% [9.8, 35.0]|—|
-|onset|15/36 41.7% [27.1, 57.8]|—|
-|BARO|15/36 41.7% [27.1, 57.8]|—|
-|NSigma|13/36 36.1% [22.5, 52.4]|—|
-|similar|11/36 30.6% [18.0, 46.9]|16/36 44.4% [29.5, 60.4]|
+|Method|Top 1|Category|Method only|BARO only|Exact p|
+|---|---|---|---|---|---|
+|most|5/36 13.9% [6.1, 28.7]|—|3|13|0.0213|
+|first|3/36 8.3% [2.9, 21.8]|—|1|13|0.0018|
+|non_dependency|5/36 13.9% [6.1, 28.7]|—|3|13|0.0213|
+|majority|6/36 16.7% [7.9, 31.9]|13/36 36.1% [22.5, 52.4]|2|11|0.0225|
+|topology|7/36 19.4% [9.8, 35.0]|—|6|14|0.1153|
+|onset|15/36 41.7% [27.1, 57.8]|—|10|10|1.0000|
+|BARO|15/36 41.7% [27.1, 57.8]|—|—|—|—|
+|NSigma|13/36 36.1% [22.5, 52.4]|—|0|2|0.5000|
+|similar|11/36 30.6% [18.0, 46.9]|16/36 44.4% [29.5, 60.4]|6|10|0.4545|
 
 ##### datagen
 
@@ -686,17 +695,17 @@ Codex pending (not run).
 
 ##### All
 
-|Method|Top 1|Category|
-|---|---|---|
-|most|5/36 13.9% [6.1, 28.7]|—|
-|first|3/36 8.3% [2.9, 21.8]|—|
-|non_dependency|5/36 13.9% [6.1, 28.7]|—|
-|majority|6/36 16.7% [7.9, 31.9]|13/36 36.1% [22.5, 52.4]|
-|topology|7/36 19.4% [9.8, 35.0]|—|
-|onset|21/36 58.3% [42.2, 72.9]|—|
-|BARO|14/36 38.9% [24.8, 55.1]|—|
-|NSigma|13/36 36.1% [22.5, 52.4]|—|
-|similar|11/36 30.6% [18.0, 46.9]|17/36 47.2% [32.0, 63.0]|
+|Method|Top 1|Category|Method only|BARO only|Exact p|
+|---|---|---|---|---|---|
+|most|5/36 13.9% [6.1, 28.7]|—|3|12|0.0352|
+|first|3/36 8.3% [2.9, 21.8]|—|2|13|0.0074|
+|non_dependency|5/36 13.9% [6.1, 28.7]|—|3|12|0.0352|
+|majority|6/36 16.7% [7.9, 31.9]|13/36 36.1% [22.5, 52.4]|6|14|0.1153|
+|topology|7/36 19.4% [9.8, 35.0]|—|6|13|0.1671|
+|onset|21/36 58.3% [42.2, 72.9]|—|14|7|0.1892|
+|BARO|14/36 38.9% [24.8, 55.1]|—|—|—|—|
+|NSigma|13/36 36.1% [22.5, 52.4]|—|0|1|1.0000|
+|similar|11/36 30.6% [18.0, 46.9]|17/36 47.2% [32.0, 63.0]|4|7|0.5488|
 
 ##### datagen
 
@@ -978,3 +987,135 @@ releases, so changes cannot be attributed solely to sample size.
 Free space on this Mac (rounded by df) was 12 GiB before downloads, 10 GiB
 just after downloads and 11 GiB at completion after removing partial copies.
 The verified archives use about 1.2 GiB and converted Sock Shop data 87 MiB.
+
+## OpsGuard MiniLM v1 — fixed held-out evaluation
+
+**Keep pinned MiniLM as the default.** Fine-tuning improved similar-case
+top-1 by one fault on each split. Dense MRR, the retrieval selection metric,
+improved on validation but slipped on test. Hybrid recall@5 fell on both.
+Postmortem precision held steady. The combined method exceeded the prior
+detected 15/36 bar by one case. The small sample does not establish a
+reliable improvement.
+
+### Root-cause service top-1
+
+| Method | Validation, 36 faults | Test, 36 faults | Method only | BARO only | Exact p |
+|---|---:|---:|---:|---:|---:|
+| BARO, detected | 16/36 44.4% [29.5, 60.4] | 15/36 41.7% [27.1, 57.8] | — | — | — |
+| Similar cases, pinned base | 17/36 47.2% [32.0, 63.0] | 13/36 36.1% [22.5, 52.4] | 8 | 10 | 0.8145 |
+| Similar cases, fine-tuned | 18/36 50.0% [34.5, 65.5] | 14/36 38.9% [24.8, 55.1] | 9 | 10 | 1.0000 |
+| Fine-tuned vote + BARO | 20/36 55.6% [39.6, 70.5] | 16/36 44.4% [29.5, 60.4] | 10 | 9 | 1.0000 |
+
+**With 36 test cases, the one-case difference between fine-tuned fusion
+(16/36) and BARO (15/36) is not statistically significant** (two-sided
+exact McNemar p = 1.0000). Fusion alone was correct on 10 faults and
+BARO alone on 9. The paired counts and p-values use test predictions
+only. None of these three comparisons is significant at the 5% level.
+
+Brackets give marginal 95% Wilson intervals in percent. One test fault
+had no trigger and counts as a miss for all methods. Both votes search
+the same 178 training faults with OpsGuard hybrid search and vote on the
+first five neighbors, breaking ties by retrieval order. The historical
+11/36 (30.6%) used 98 training faults and the older text at commit
+`09650f6`. The new text and corpus together took the base to 13/36.
+Only the 13-to-14 comparison isolates the model change.
+
+For fusion, sum weight / (60 + one-based service rank) over the vote's
+top three distinct services and BARO's deduplicated service ranking.
+Missing services contribute zero. Break ties by name. Validation correct
+counts for vote weights 0.10, 0.25, 0.50, 0.75 and 0.90 were 19, 19, 18,
+20 and 18. Freeze 0.75 vote and 0.25 BARO before scoring test cases.
+
+### Retrieval
+
+Each split contains 36 fault queries. A relevant training case matches
+source, scenario and root service. Every query has a positive. Retrieval
+scores include queries without a trigger, using their observed errors.
+Recall@k averages the fraction of each query's relevant documents found.
+Hit@k counts queries with at least one positive. Dense MRR averages the
+reciprocal first relevant rank across the full cosine ranking. Hybrid
+MRR@5 scores zero when no relevant document appears in the five returned.
+
+| Split | Dense model | Recall@1 | Recall@5 | MRR | Hit@1 | Hit@5 |
+|---|---|---:|---:|---:|---:|---:|
+| Validation | Base | 4.79% | 24.70% | 0.36887 | 7/36 | 19/36 |
+| Validation | Fine-tuned | 4.79% | 25.17% | 0.36936 | 7/36 | 19/36 |
+| Test | Base | 11.90% | 32.67% | 0.41101 | 10/36 | 21/36 |
+| Test | Fine-tuned | 11.90% | 33.13% | 0.41057 | 10/36 | 22/36 |
+
+| Split | Hybrid model | Recall@1 | Recall@5 | MRR@5 | Hit@1 | Hit@5 |
+|---|---|---:|---:|---:|---:|---:|
+| Validation | Base | 3.80% | 25.86% | 0.27269 | 6/36 | 18/36 |
+| Validation | Fine-tuned | 3.80% | 24.40% | 0.27731 | 6/36 | 18/36 |
+| Test | Base | 9.95% | 27.41% | 0.30417 | 8/36 | 16/36 |
+| Test | Fine-tuned | 9.95% | 27.28% | 0.30417 | 8/36 | 16/36 |
+
+### Data and selection
+
+The [v2 split](../datasets/splits-v2.json) appends only the 100 indexed
+batch-3000 IDs to training, preserving all original assignments. The split
+is 210/40/40 with 32/4/4 baselines excluded from fault evaluation. The
+pair builder also excludes seeds 3031, 3046, 3062 and 3070. These four
+remain in the search corpus. The 174 eligible faults give 540 directed
+positive pairs from 165 distinct anchors. Nine singleton cases can supply
+negatives. Each pair includes one same-scenario different-service case
+and one same-service different-scenario case, both within source.
+
+The shared `features(events, metrics)` function uses per-service error
+types, occurrence counts, the first 90 characters of first messages and
+changes in mean error rate (percentage points) and p95 (ms) across the
+label-free boundary defined above. Missing changes are omitted. It takes
+no label, ID, seed or scenario input. The model truncates dense training
+and cosine inputs to its 256-token limit. The hybrid store splits long
+inputs into overlapping chunks as in production.
+
+The starting model was `sentence-transformers/all-MiniLM-L6-v2`, revision
+`c9745ed1d9f207416be6d2e6f8de32d1f16199bf`. A preliminary full MPS
+trial exhausted GPU memory. Both final trials restarted from the pin on
+CPU and trained only the last transformer block. The runner selects MPS
+when available with at least 12 GiB recommended memory, CPU otherwise.
+Seed 42, AdamW, gradient norm limit 1, MultipleNegativesRankingLoss with
+default cosine scale 20, batches up to eight and one sampled pair per
+anchor per epoch. Batching excludes other examples whose documents would
+be positives for an anchor. Validation dense MRR selected **1e-5, epoch 1**.
+
+| Learning rate | Epoch 1 validation MRR | Epoch 2 validation MRR |
+|---|---:|---:|
+| 1e-6 | 0.36925 | 0.36925 |
+| 1e-5 | 0.36936 | 0.36879 |
+
+### Postmortem regression
+
+The feasibility harness indexed 240 documents, calibrated thresholds on
+51 queries and scored the same held-out 51, excluding the query document.
+Both modes passed the no-drop check for micro precision@3.
+
+| Search | Base micro | Fine micro | Base macro | Fine macro |
+|---|---:|---:|---:|---:|
+| Semantic | 33.33% | 33.33% | 27.66% | 27.66% |
+| Hybrid | 33.33% | 33.33% | 28.70% | 28.70% |
+
+### Reproduce locally
+
+Use the backend environment with `backend/requirements-rag.lock.txt`,
+`datasets/requirements-rca.txt`, the pinned cached model, both original
+indexed batches, converted Sock Shop cases and the feasibility postmortem
+file. Run from the repository root. Use the public salt only on benchmarks.
+
+```sh
+PY=backend/.venv/bin/python
+export HF_HUB_OFFLINE=1 REDACTION_SALT=public-offline-benchmark-only
+"$PY" training/embeddings/build_pairs.py
+"$PY" training/embeddings/train.py
+"$PY" scripts/evaluate-rca.py --embeddings --postmortems
+```
+
+`training/embeddings/evaluate.py --postmortems` runs the same comparison.
+The regression flag reruns both models and modes through postmortem_eval.py
+and exits unsuccessfully on a drop. The ignored `models/opsguard-minilm-v1/`
+directory contains weights, tokenizer, training.json, results.json and
+README.md. For a local trial set `EMBEDDING_MODEL_PATH` to the absolute
+model directory, restart the backend and rebuild the knowledge index
+in a separate collection. Local loading is offline and uses a content
+fingerprint to isolate vectors. Unset the path and restore the original
+collection to use the default. No weights are distributed in this PR.

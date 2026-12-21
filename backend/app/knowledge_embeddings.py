@@ -1,5 +1,7 @@
 """CPU embeddings. Routine startup/tests never download model assets."""
+import hashlib
 import threading
+from functools import cached_property
 
 
 class KnowledgeUnavailable(RuntimeError):
@@ -12,18 +14,36 @@ class LocalEmbedder:
         self.model = None
         self.lock = threading.RLock()
 
+    @cached_property
+    def identity(self):
+        path = self.settings.embedding_model_path
+        if path is None:
+            return self.settings.embedding_model, self.settings.embedding_revision
+        if not (path / "model.safetensors").is_file():
+            raise KnowledgeUnavailable("Local embedding weights missing")
+        digest = hashlib.sha256()
+        for file in sorted(path.rglob("*")):
+            if file.is_file() and file.suffix in {".safetensors", ".json", ".txt"} and file.name not in {"training.json", "results.json"}:
+                digest.update(str(file.relative_to(path)).encode())
+                with file.open("rb") as stream:
+                    digest.update(hashlib.file_digest(stream, "sha256").digest())
+        return "local", digest.hexdigest()
+
     @property
     def model_key(self):
-        return f"{self.settings.embedding_model}@{self.settings.embedding_revision}:{self.settings.embedding_dimension}:text-v2"
+        name, revision = self.identity
+        return f"{name}@{revision}:{self.settings.embedding_dimension}:text-v2"
 
     def load(self):
         with self.lock:
             if self.model is None:
                 try:
                     from sentence_transformers import SentenceTransformer
+                    path = self.settings.embedding_model_path
+                    name, revision = self.identity
                     self.model = SentenceTransformer(
-                        self.settings.embedding_model, revision=self.settings.embedding_revision,
-                        device="cpu", local_files_only=self.settings.embedding_local_only,
+                        str(path.resolve()) if path else name, revision=None if path else revision,
+                        device="cpu", local_files_only=True if path else self.settings.embedding_local_only,
                         trust_remote_code=False,
                     )
                     if self.model.get_embedding_dimension() != self.settings.embedding_dimension:
