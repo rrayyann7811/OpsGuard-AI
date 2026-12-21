@@ -12,29 +12,29 @@ Run one checkout failure, the ten-run verification batch, or a larger batch.
 
 ```sh
 backend/.venv/bin/python datagen/run_scenario.py --scenario db_down --duration 5 --seed 42
-backend/.venv/bin/python datagen/run_batch.py --runs 10 --duration 120 --seed 42 --jobs 5 --output datasets/generated/verification-42
-backend/.venv/bin/python datagen/leakage_check.py datasets/generated/verification-42
+backend/.venv/bin/python datagen/run_batch.py --runs 10 --duration 120 --seed 42 --jobs 5 --output datasets/generated/variety-check-42
+backend/.venv/bin/python datagen/leakage_check.py datasets/generated/variety-check-42
 backend/.venv/bin/python datagen/run_batch.py --runs 100 --duration 120 --seed 1000 --output datasets/generated/training-1000
 ```
 
 The default is one run at a time. **100 runs at 120 seconds take 3 h 20 min of traffic**, plus startup, flushing and export for each run. Budget roughly 3½ hours. Five concurrent stacks need at least 40 minutes and start 20 child processes. Use sequential runs for less interference. The minimum duration is three seconds. Prefer 120 seconds for training.
 
-Each run binds ephemeral loopback ports, creates a temporary SQLite database, seeds six buyers and drives browser-like visits with a varying arrival rate. About 30% read profiles. The rest place orders and 80% of successful orders proceed to payment. Orders look up users and request payment quotes. Payment checks the order before recording a charge. A failed checkout dependency triggers 400 ms of backoff, so order errors can outnumber errors at the cause. Each service keeps its latest 1,000 records in this mode.
+Each run binds ephemeral loopback ports, creates a temporary SQLite database, seeds six buyers and drives browser-like visits with a varying arrival rate. Each run draws a base of 3–18 visits/s and uses a steady rate, a linear ramp from 0.5× to 1.5×, or a 2× burst lasting 12% of the run. Interarrival times jitter between 0.4× and 1.6× the current interval. The profile-read probability ranges from 10% to 65%. Other visits place orders, with a 35%–95% chance of paying after success. Orders look up users and request payment quotes. Payment checks the order before recording a charge. A failed checkout dependency triggers 400 ms of backoff, so order errors can outnumber errors at the cause. Each service keeps its latest 1,000 records in this mode.
 
 Each business request asks a peer to authorize the transaction. User calls order, order calls payment, and payment calls user. The receiver checks a signed timestamp, currency and a policy stored alongside records in a local TCP store. The store survives service restarts. Each service can be the target of every fault.
 
-Every run includes malformed client requests at jittered intervals (one per 15 seconds) and occasional delayed store reads (one per 30 seconds). These can overlap the fault. The noise uses a separate random stream and carries no labels.
+Two independent Poisson streams send malformed requests and trigger transient store timeouts. Each run draws rates of 0.25 × U² and 0.12 × V² requests/s respectively, where U and V are independent uniform draws from zero to one. Quiet runs can have no noise. Independently, 20% of runs in expectation send 20 extra malformed requests to one service over five seconds (or the run length if shorter). Baselines and faults use the same process. None of these requests opens a fault window.
 
-The seed controls target selection, traffic choices and fault timing. Start falls between 18% and 32% of the run, with a fault lasting 35% to 48%. Labels use actual UTC switch times. IDs, scheduling and measured latencies vary. Batches shuffle roughly one baseline per five runs and sample faults without replacement until the fault list is exhausted. Seeds increment from the given seed. Each success appends to `datasets/generated/index.csv` in completion order. Use a fresh --output directory to isolate a batch from older data. Single runs print their label and leave the batch index alone.
+For a fixed duration and seed, `datagen/traffic.py` reproduces visit times, buyer choices, amounts, payment intent, background requests and fault strength. The schedules use a monotonic clock and independent random streams. Failed orders skip payment without changing future choices. The seed and scenario determine the target. Start falls between 18% and 32% of the run, with a fault lasting 35% to 48%. Labels use actual UTC switch times. IDs, actual scheduling, connection order, latencies and observed error counts can vary on the live stack. Batches shuffle roughly one baseline per five runs and sample faults without replacement until the fault list is exhausted. Seeds increment from the given seed. Each success appends to `datasets/generated/index.csv` in completion order. Use a fresh --output directory to isolate a batch from older data. Single runs print their label and leave the batch index alone.
 
 | Scenario | Injection |
 | --- | --- |
 | baseline | Background traffic and noise only |
 | db_down | Partition the target’s TCP connection to the record store |
-| slow_dependency | Delay inbound service calls by 1.2 seconds |
-| network_partition | Close and reject inbound peer connections |
+| slow_dependency | Delay inbound service calls by 300–2,000 ms |
+| network_partition | Close existing connections and drop either all new connections or a seeded 35%–85% fraction |
 | bad_config_deploy | Change the sender currency from USD to US, causing validation failures at the receiver |
-| memory_leak | Retain and scan a growing buffer cache. A 32 MiB watchdog exits the process and the runner restarts it |
+| memory_leak | Allocate one MiB per tick, targeting the watchdog at 35%–78% of the hold time (20 ms minimum tick). A 32 MiB watchdog exits the process and the runner restarts it |
 | dependency_5xx | Interrupt policy reads at the provider so peers receive 503s |
 | cpu_saturation | Increase work per authorization on a single worker thread until callers exceed their 350 ms deadline |
 | expired_credentials | Rotate the receiver’s signing key while the sender continues using its existing key |

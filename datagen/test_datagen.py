@@ -82,7 +82,7 @@ def test_checkout_cascade(tmp_path):
 
 
 def test_baseline(tmp_path):
-    label = asyncio.run(run("baseline", 3, 24, tmp_path))
+    label = asyncio.run(run("baseline", 3, 4, tmp_path))
     path = tmp_path / label["run_id"]
     assert label["category"] == "none" and label["fault_start"] is None
     statuses = {row["http_status"] for row in rows(path / "events.jsonl")}
@@ -197,3 +197,53 @@ def test_metric_windows(tmp_path):
     assert windows[0]["p50_ms"] == 1 and windows[0]["p95_ms"] == 4
     assert windows[0]["error_rate"] == 0.5 and windows[0]["request_rate"] == 0.2
     assert windows[1]["seconds"] == 2 and windows[1]["request_rate"] == 0.5
+
+
+def test_seeded_visit_profiles():
+    from traffic import visits
+
+    counts, reads, payments, shapes = [], [], [], set()
+    for seed in range(40):
+        plan = list(visits(seed, 120))
+        assert plan == list(visits(seed, 120))
+        assert all(0 <= t < 120 and 0 <= buyer < 6 for t, buyer, _, _ in plan)
+        counts.append(len(plan))
+        orders = [pay for _, _, amount, pay in plan if amount is not None]
+        reads.append(1 - len(orders) / len(plan))
+        payments.append(sum(orders) / len(orders))
+        bins = [sum(i * 10 <= v[0] < (i + 1) * 10 for v in plan) for i in range(12)]
+        if bins[-1] > 2 * bins[0]:
+            shapes.add("ramp")
+        if max(bins[1:-1]) > 1.6 * max(bins[0], bins[-1]):
+            shapes.add("burst")
+    assert shapes == {"ramp", "burst"}
+    assert max(counts) > 3 * min(counts)
+    assert max(reads) - min(reads) > 0.35
+    assert max(payments) - min(payments) > 0.4
+
+
+def test_seeded_background():
+    from traffic import background
+
+    for seed in range(60):
+        plan = background(seed, 120)
+        assert plan == sorted(background(seed, 120))
+        assert all(0 <= t < 120 and service in SERVICES for t, service, _ in plan)
+    assert not background(51, 120)
+    burst = background(50, 120)
+    assert len(burst) == 20
+    assert burst[-1][0] - burst[0][0] < 5
+    assert len({service for _, service, _ in burst}) == 1
+    assert not any(timeout for _, _, timeout in burst)
+    assert sum(timeout for _, _, timeout in background(49, 120)) > 5
+
+
+def test_seeded_strength():
+    from traffic import strength
+
+    plans = [strength(seed, 40) for seed in range(50)]
+    assert plans == [strength(seed, 40) for seed in range(50)]
+    latency, loss, interval = map(set, zip(*plans))
+    assert 0.3 <= min(latency) < 0.5 < 1.8 < max(latency) <= 2
+    assert 0.35 <= min(loss) < 0.85 and max(loss) == 1
+    assert 20 <= min(interval) < max(interval) < 40000 / 32

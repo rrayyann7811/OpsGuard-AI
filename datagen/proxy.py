@@ -28,7 +28,7 @@ class Proxy:
         peer = None
         tasks = []
         try:
-            if self.partition or self.random.random() < self.drops:
+            if self.partition or (self.drops and self.random.random() < self.drops):
                 return
             incoming, peer = await asyncio.open_connection(HOST, self.upstream)
             tasks = [
