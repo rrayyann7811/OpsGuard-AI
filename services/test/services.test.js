@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createApp, scenarios } from "../shared/app.js";
+import { createApp, saveRecord, scenarios } from "../shared/app.js";
 import { createPublisher } from "../shared/events.js";
 
 async function fixture(t, service, options = {}) {
@@ -401,4 +401,53 @@ test("window controls require development injection and authorization", async (t
   const standalone = await fixture(t, "payment-service");
   const quote = await standalone.request("/quote", { amount_cents: 100 });
   assert.equal(quote.body.data.total_cents, 102);
+});
+
+test("datagen keeps the latest 1,000 of 1,500 concurrent saves", async () => {
+  const records = new Map();
+  const gate = Promise.withResolvers();
+  let pending = 0;
+  const store = () => {
+    pending++;
+    return gate.promise;
+  };
+  const saves = Array.from({ length: 1500 }, (_, index) =>
+    saveRecord(records, { index }, store, true),
+  );
+  assert.equal(pending, 1500);
+  assert.equal(records.size, 0);
+  gate.resolve();
+  const saved = await Promise.all(saves);
+  assert.equal(records.size, 1000);
+  assert.deepEqual([...records.values()], saved.slice(500));
+});
+
+test("datagen repairs an oversized map only after a successful write", async () => {
+  const records = new Map(Array.from({ length: 1002 }, (_, i) => [i, i]));
+  const unavailable = async () => {
+    throw new Error("store unavailable");
+  };
+  await assert.rejects(saveRecord(records, {}, unavailable, true), /store unavailable/);
+  assert.equal(records.size, 1002);
+  await saveRecord(records, {}, null, true);
+  assert.equal(records.size, 1000);
+  assert.equal(records.keys().next().value, 3);
+});
+
+test("production reports a neutral 503 without evicting records", async (t) => {
+  const { request } = await fixture(t, "user-service", {
+    env: { NODE_ENV: "production" },
+  });
+  const register = (i) =>
+    request("/users", { name: "Buyer", email: "buyer" + i + "@example.test" });
+  for (let i = 0; i < 1000; i++) assert.equal((await register(i)).status, 201);
+  const rejected = await register(1000);
+  assert.equal(rejected.status, 503);
+  assert.deepEqual(rejected.body.error, {
+    type: "StoreLimitReached",
+    message: "Local record store is full",
+  });
+  const users = (await request("/users")).body.data;
+  assert.equal(users.length, 1000);
+  assert.equal(users[0].email, "buyer0@example.test");
 });

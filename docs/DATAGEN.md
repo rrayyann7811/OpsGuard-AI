@@ -10,6 +10,19 @@ One directory under `datasets/generated/<run_id>/` represents one independent st
 * `monitor_checks.jsonl` contains OpsGuard monitor state per check attempted within the load window. Checks go directly to /health every second, bypassing the proxy. An isolated link can fail while health remains green.
 * `metrics.jsonl` groups completed business requests by service_name and UTC bucket start timestamp. Each bucket spans seconds (10 except a partial final bucket). requests includes downstream calls. request_rate is requests per second and error_rate is the fraction with HTTP status at least 400. p50_ms and p95_ms are nearest-rank response times in milliseconds. Idle buckets have zero rates and null latencies. Health, setup and control requests are excluded.
 
+## Local record limit
+
+In development with fault injection enabled and a fault control token,
+each service keeps the latest 1,000 successfully saved records. After the
+external write succeeds, the service evicts oldest entries until there is
+room and inserts the new record without yielding. A failed write does not
+evict local data. Requests for evicted records can return 404.
+
+Outside this mode a full store still returns HTTP 503 and preserves existing
+records. The API error type and incident error type are `StoreLimitReached`
+with the message `Local record store is full`. No leakage-check exemption
+is needed.
+
 ## Local demo API
 
 Payment accepts POST /quote with the same positive integer amount_cents as /payments and returns data.total_cents including the fee. Setting PAYMENT_QUOTE_URL on orders enables this check before saving an order.
