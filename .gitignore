@@ -81,3 +81,4 @@ Thumbs.db
 !/datasets/sample/*.jsonl
 /datasets/raw/
 /models/opsguard-minilm-v1/
+/models/

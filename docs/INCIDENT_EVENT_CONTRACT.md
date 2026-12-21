@@ -261,3 +261,27 @@ gets a fresh epoch so reused cluster numbers cannot match old incidents.
 Pre-epoch files retain the original signature format. Changes in message
 masking can still create new clusters. Keep snapshots and database backups
 together, restore them together and only load trusted snapshots.
+
+## Optional predicted root cause
+
+GET /api/incidents/{incident_id} omits incident.root_cause_prediction
+by default. Set ROOT_CAUSE_RANKER_ENABLED=true and restart the backend
+with a trusted models/root-cause.joblib and the model card's Python
+dependencies installed. The field is null if inference is unavailable.
+
+```json
+{
+  "label": "predicted",
+  "evidence": "events_only",
+  "services": [{"service_name": "payment-service", "confidence": 0.64}],
+  "category": "network",
+  "confidence": 0.55
+}
+```
+
+Up to three candidates are ordered by decreasing independent confidence.
+The outer confidence belongs to the category. All scores are uncalibrated
+estimates in [0,1]. The backend uses up to 2,000 events in the 120 seconds
+ending at last_seen, separating demo services from registered non-demo
+services. Missing metrics, BARO and retrieval inputs are zero-filled.
+This read-only prediction leaves event payloads and incident status unchanged.

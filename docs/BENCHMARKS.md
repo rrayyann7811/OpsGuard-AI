@@ -1119,3 +1119,219 @@ model directory, restart the backend and rebuild the knowledge index
 in a separate collection. Local loading is offline and uses a content
 fingerprint to isolate vectors. Unset the path and restore the original
 collection to use the default. No weights are distributed in this PR.
+
+## V3 anomaly detection and root-cause ranking
+
+**The ranker with the simple detector scored 21/36 (58.3%) on the original
+test.** It beat BARO's 15/36 numerically, but the difference was not
+statistically significant (9 wins, 3 losses, exact p = 0.146). With
+Isolation Forest the ranker tied the original bar at 15/36. On test_b,
+the ranker significantly outperformed the corresponding BARO with both
+detectors. **test_b contains datagen systems only.**
+
+The batch-5000 gate passed (see DATAGEN.md). splits-v3.json preserves
+every v2 assignment and adds all 100 indexed runs to test_b. Neither
+test set supplied training data, retrieval examples, thresholds or model
+selection. The original faults comprise 18 datagen and 18 Sock Shop cases.
+
+### Alert timing
+
+| Set | Detector | Faults with alert | Early | Baselines alerted | Median delay (s) | Range (s) |
+|---|---|---|---|---|---|---|
+| Original | Simple | 35/36 | 18/36 | 4/4 | −0.73 | −690 to 10 |
+| Original | Isolation Forest | 30/36 | 4/36 | 0/4 | 16.13 | −700 to 690 |
+| test_b | Simple | 80/80 | 16/80 | 18/20 | 4.02 | −8.18 to 36.06 |
+| test_b | Isolation Forest | 77/80 | 7/80 | 8/20 | 13.97 | −15.57 to 56.06 |
+
+Isolation Forest reduced early alerts but **missed the 34/36 coverage
+target**. Counts include early alerts. Delay is the first alert's
+availability time minus fault start, excluding misses. RCA uses the first
+flagged window's start as the change boundary. Alert availability is
+10 seconds later for the simple detector and 20 seconds later for two
+consecutive flagged windows on the same service. Recorded evidence after
+the trigger is available for retrospective RCA.
+
+Each service's 120-tree Isolation Forest (seed 42) learned from complete
+10-second training baseline and pre-fault windows only (707 per datagen
+service and 3,888 per Sock Shop service). Inputs were 5xx and 4xx counts
+per request, p95 latency, requests per second and occurrence counts for
+the most frequent normal error types (up to eight, five observed).
+Validation searched negative score_samples from 0.300 through 0.800 in
+0.002 steps per system. Minimize misses beyond one, then early alerts
+plus baseline alerts plus misses, then misses, absolute median delay and
+finally prefer higher thresholds. Datagen at 0.550 alerted on 18/18
+faults, none early, and 0/4 baselines. Sock Shop at 0.696 alerted on
+18/18 faults, seven early. Service names identify the system at inference.
+
+### Model selection and interpretation
+
+Training used Isolation Forest boundaries and 806 candidate rows from
+178 training faults. Features include post-boundary mean and peak shifts
+from prior mean error rate and p95, error and status counts, first error,
+graph depth, BARO rank and score, and vote share among five base hybrid
+neighbors excluding the query itself. Missing features use zero.
+Standardized logistic regression at C of 0.01, 0.1, 1 and 10 got 21,
+21, 20 and 20 correct on 36 validation faults. Gradient boosting at
+learning rate 0.05 with 50 and 120 trees respectively got 21 and 21 hits
+at depth one, 23 and 24 at depth two and 26 and 26 at depth three (each
+count out of 36). The first tied winner used 50 trees at depth three. A
+200-tree random forest predicts category from case means and maxima.
+All estimators use seed 42. Both detector evaluations use the same models.
+
+All untriggered faults count as misses for every method. Brackets give
+95% Wilson intervals in percent. Only RCAEval has meaningful top-3.
+Only method and Only BARO count discordant top-1 hits for two-sided exact
+McNemar tests against **BARO with the same detector**. At unadjusted
+p < 0.05 on the original set, the three error rules lost to simple BARO.
+Base retrieval (similar), tuned retrieval (fine) and fine-model
+fusion with BARO beat isolation BARO. On test_b, similar,
+fine, fusion, ranker and event-only beat BARO under each detector.
+These are exploratory comparisons without multiplicity correction.
+
+Fusion keeps the previous 0.75 retrieval weight. Event-only removes
+metrics, BARO and votes from the ranker after triggering, retaining the
+recorded case events. It approximates missing features in the optional
+API, whose shorter evidence window differs. Full offline accuracy should
+not be attributed to the UI. Hybrid postmortem held-out precision@3
+(51 queries) stayed at 33.33% before and after.
+
+**Interpretation.** With the simple detector on test_b, similar cases alone
+reach 54/80 (67.5%) and the ranker reaches 55/80 (68.8%) versus BARO at
+16/80. Most of the gain appears to come from recognising recurring failure
+patterns in a system with training history. Batch-3000 and batch-5000
+come from the same generator. On Sock Shop the ranker does not beat BARO
+(10/18 versus 11/18). Event-only predictions, the mode the live API uses
+today, score 10/36 on the original test and 3/18 on Sock Shop, so
+ROOT_CAUSE_RANKER_ENABLED stays off until live metrics are available.
+Isolation Forest is better for reducing alert noise, cutting early alerts
+from 18 to 4 and false alerts on clean test_b runs from 18/20 to 8/20.
+It misses 6/36 faults, so RCA keeps the simple detector for now.
+
+### Reproduction
+
+Use the backend RAG environment with datasets/requirements-rca.txt,
+the generated data and the previous local fine-tuned MiniLM. See
+training/ranker/MODEL_CARD.md for deployment limits. These commands
+regenerate the split, fit local joblib files under models/ and score
+both detectors. Use simple or isolation to run only one.
+
+```sh
+backend/.venv/bin/python -m training.anomaly.data
+backend/.venv/bin/python -m training.anomaly.detector
+backend/.venv/bin/python -m training.ranker.train
+backend/.venv/bin/python scripts/evaluate-rca.py --detector both
+```
+
+### Simple detector
+
+
+#### Original test
+
+|Method|Top 1|Category|Only method|Only BARO|Exact p|
+|---|---|---|---|---|---|
+|most|5/36 13.9% [6.1, 28.7]|—|3|13|0.021271|
+|first|3/36 8.3% [2.9, 21.8]|—|1|13|0.0018311|
+|non_dependency|5/36 13.9% [6.1, 28.7]|—|3|13|0.021271|
+|majority|10/36 27.8% [15.8, 44.0]|13/36 36.1% [22.5, 52.4]|5|10|0.30176|
+|topology|7/36 19.4% [9.8, 35.0]|—|6|14|0.11532|
+|onset|15/36 41.7% [27.1, 57.8]|—|10|10|1|
+|BARO|15/36 41.7% [27.1, 57.8]|—|—|—|—|
+|NSigma|13/36 36.1% [22.5, 52.4]|—|0|2|0.5|
+|similar|13/36 36.1% [22.5, 52.4]|20/36 55.6% [39.6, 70.5]|8|10|0.81453|
+|ranker|21/36 58.3% [42.2, 72.9]|26/36 72.2% [56.0, 84.2]|9|3|0.146|
+|event-only|10/36 27.8% [15.8, 44.0]|23/36 63.9% [47.6, 77.5]|7|12|0.35928|
+|fine|14/36 38.9% [24.8, 55.1]|20/36 55.6% [39.6, 70.5]|9|10|1|
+|fusion|16/36 44.4% [29.5, 60.4]|—|10|9|1|
+
+Sock Shop subset
+
+|Method|Top 1|Top 3|Category|Only method|Only BARO|Exact p|
+|---|---|---|---|---|---|---|
+|most|0/18 0.0% [0.0, 17.6]|0/18 0.0% [0.0, 17.6]|—|0|11|0.00097656|
+|first|0/18 0.0% [0.0, 17.6]|0/18 0.0% [0.0, 17.6]|—|0|11|0.00097656|
+|non_dependency|0/18 0.0% [0.0, 17.6]|0/18 0.0% [0.0, 17.6]|—|0|11|0.00097656|
+|majority|3/18 16.7% [5.8, 39.2]|3/18 16.7% [5.8, 39.2]|9/18 50.0% [29.0, 71.0]|0|8|0.0078125|
+|topology|0/18 0.0% [0.0, 17.6]|10/18 55.6% [33.7, 75.4]|—|0|11|0.00097656|
+|onset|6/18 33.3% [16.3, 56.3]|15/18 83.3% [60.8, 94.2]|—|2|7|0.17969|
+|BARO|11/18 61.1% [38.6, 79.7]|15/18 83.3% [60.8, 94.2]|—|—|—|—|
+|NSigma|9/18 50.0% [29.0, 71.0]|15/18 83.3% [60.8, 94.2]|—|0|2|0.5|
+|similar|4/18 22.2% [9.0, 45.2]|12/18 66.7% [43.7, 83.7]|11/18 61.1% [38.6, 79.7]|2|9|0.06543|
+|ranker|10/18 55.6% [33.7, 75.4]|13/18 72.2% [49.1, 87.5]|13/18 72.2% [49.1, 87.5]|2|3|1|
+|event-only|3/18 16.7% [5.8, 39.2]|4/18 22.2% [9.0, 45.2]|12/18 66.7% [43.7, 83.7]|0|8|0.0078125|
+|fine|5/18 27.8% [12.5, 50.9]|11/18 61.1% [38.6, 79.7]|10/18 55.6% [33.7, 75.4]|3|9|0.146|
+|fusion|7/18 38.9% [20.3, 61.4]|13/18 72.2% [49.1, 87.5]|—|4|8|0.3877|
+
+#### test_b
+
+|Method|Top 1|Category|Only method|Only BARO|Exact p|
+|---|---|---|---|---|---|
+|most|24/80 30.0% [21.1, 40.8]|—|16|8|0.15159|
+|first|24/80 30.0% [21.1, 40.8]|—|14|6|0.11532|
+|non_dependency|24/80 30.0% [21.1, 40.8]|—|16|8|0.15159|
+|majority|28/80 35.0% [25.5, 45.9]|18/80 22.5% [14.7, 32.8]|24|12|0.065245|
+|topology|21/80 26.2% [17.9, 36.8]|—|18|13|0.47313|
+|onset|24/80 30.0% [21.1, 40.8]|—|22|14|0.24298|
+|BARO|16/80 20.0% [12.7, 30.0]|—|—|—|—|
+|NSigma|16/80 20.0% [12.7, 30.0]|—|0|0|1|
+|similar|54/80 67.5% [56.6, 76.8]|39/80 48.8% [38.1, 59.5]|43|5|1.368e-08|
+|ranker|55/80 68.8% [57.9, 77.8]|58/80 72.5% [61.9, 81.1]|42|3|8.655e-10|
+|event-only|41/80 51.2% [40.5, 61.9]|42/80 52.5% [41.7, 63.1]|32|7|7.0255e-05|
+|fine|53/80 66.2% [55.4, 75.7]|38/80 47.5% [36.9, 58.3]|42|5|2.458e-08|
+|fusion|53/80 66.2% [55.4, 75.7]|—|42|5|2.458e-08|
+
+### Isolation Forest
+
+
+#### Original test
+
+|Method|Top 1|Category|Only method|Only BARO|Exact p|
+|---|---|---|---|---|---|
+|most|5/36 13.9% [6.1, 28.7]|—|4|8|0.3877|
+|first|3/36 8.3% [2.9, 21.8]|—|1|7|0.070312|
+|non_dependency|5/36 13.9% [6.1, 28.7]|—|4|8|0.3877|
+|majority|9/36 25.0% [13.8, 41.1]|9/36 25.0% [13.8, 41.1]|8|8|1|
+|topology|7/36 19.4% [9.8, 35.0]|—|5|7|0.77441|
+|onset|11/36 30.6% [18.0, 46.9]|—|7|5|0.77441|
+|BARO|9/36 25.0% [13.8, 41.1]|—|—|—|—|
+|NSigma|8/36 22.2% [11.7, 38.1]|—|0|1|1|
+|similar|18/36 50.0% [34.5, 65.5]|18/36 50.0% [34.5, 65.5]|10|1|0.011719|
+|ranker|15/36 41.7% [27.1, 57.8]|24/36 66.7% [50.3, 79.8]|7|1|0.070312|
+|event-only|9/36 25.0% [13.8, 41.1]|18/36 50.0% [34.5, 65.5]|8|8|1|
+|fine|17/36 47.2% [32.0, 63.0]|18/36 50.0% [34.5, 65.5]|9|1|0.021484|
+|fusion|17/36 47.2% [32.0, 63.0]|—|9|1|0.021484|
+
+Sock Shop subset
+
+|Method|Top 1|Top 3|Category|Only method|Only BARO|Exact p|
+|---|---|---|---|---|---|---|
+|most|0/18 0.0% [0.0, 17.6]|0/18 0.0% [0.0, 17.6]|—|0|5|0.0625|
+|first|0/18 0.0% [0.0, 17.6]|0/18 0.0% [0.0, 17.6]|—|0|5|0.0625|
+|non_dependency|0/18 0.0% [0.0, 17.6]|0/18 0.0% [0.0, 17.6]|—|0|5|0.0625|
+|majority|2/18 11.1% [3.1, 32.8]|2/18 11.1% [3.1, 32.8]|5/18 27.8% [12.5, 50.9]|2|5|0.45312|
+|topology|0/18 0.0% [0.0, 17.6]|6/18 33.3% [16.3, 56.3]|—|0|5|0.0625|
+|onset|4/18 22.2% [9.0, 45.2]|5/18 27.8% [12.5, 50.9]|—|0|1|1|
+|BARO|5/18 27.8% [12.5, 50.9]|7/18 38.9% [20.3, 61.4]|—|—|—|—|
+|NSigma|5/18 27.8% [12.5, 50.9]|6/18 33.3% [16.3, 56.3]|—|0|0|1|
+|similar|7/18 38.9% [20.3, 61.4]|11/18 61.1% [38.6, 79.7]|9/18 50.0% [29.0, 71.0]|3|1|0.625|
+|ranker|6/18 33.3% [16.3, 56.3]|10/18 55.6% [33.7, 75.4]|11/18 61.1% [38.6, 79.7]|2|1|1|
+|event-only|2/18 11.1% [3.1, 32.8]|3/18 16.7% [5.8, 39.2]|7/18 38.9% [20.3, 61.4]|2|5|0.45312|
+|fine|7/18 38.9% [20.3, 61.4]|10/18 55.6% [33.7, 75.4]|9/18 50.0% [29.0, 71.0]|3|1|0.625|
+|fusion|7/18 38.9% [20.3, 61.4]|10/18 55.6% [33.7, 75.4]|—|3|1|0.625|
+
+#### test_b
+
+|Method|Top 1|Category|Only method|Only BARO|Exact p|
+|---|---|---|---|---|---|
+|most|24/80 30.0% [21.1, 40.8]|—|15|7|0.1338|
+|first|23/80 28.8% [20.0, 39.5]|—|15|8|0.21004|
+|non_dependency|24/80 30.0% [21.1, 40.8]|—|15|7|0.1338|
+|majority|28/80 35.0% [25.5, 45.9]|18/80 22.5% [14.7, 32.8]|25|13|0.072951|
+|topology|20/80 25.0% [16.8, 35.5]|—|17|13|0.58466|
+|onset|17/80 21.2% [13.7, 31.4]|—|14|13|1|
+|BARO|16/80 20.0% [12.7, 30.0]|—|—|—|—|
+|NSigma|17/80 21.2% [13.7, 31.4]|—|1|0|1|
+|similar|50/80 62.5% [51.5, 72.3]|38/80 47.5% [36.9, 58.3]|38|4|5.6531e-08|
+|ranker|51/80 63.8% [52.8, 73.4]|53/80 66.2% [55.4, 75.7]|38|3|1.0479e-08|
+|event-only|40/80 50.0% [39.3, 60.7]|40/80 50.0% [39.3, 60.7]|30|6|6.9602e-05|
+|fine|51/80 63.8% [52.8, 73.4]|38/80 47.5% [36.9, 58.3]|38|3|1.0479e-08|
+|fusion|51/80 63.8% [52.8, 73.4]|—|38|3|1.0479e-08|

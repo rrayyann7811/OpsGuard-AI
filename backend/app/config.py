@@ -30,6 +30,7 @@ class Settings(BaseSettings):
     grouping_mode: Literal["template", "legacy"] = "template"
     template_state_path: Path | None = None
     dedup_window_seconds: int = Field(300, ge=1, le=86400)
+    root_cause_ranker_enabled: bool = False
     monitor_enabled: bool = True
     monitor_interval_seconds: float = Field(10, ge=.1, le=3600)
     monitor_timeout_seconds: float = Field(1, ge=.05, le=5)

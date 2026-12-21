@@ -22,6 +22,7 @@ export function IncidentDetails({ id }: { id: string }) {
     `/api/incidents/${id}/events?page=${page}&page_size=10`,
   );
   const item = detail.data?.incident;
+  const prediction = item?.root_cause_prediction;
   return (
     <>
       {detail.loading && <LoadingState label="Loading incident evidence…" />}
@@ -48,6 +49,25 @@ export function IncidentDetails({ id }: { id: string }) {
             {(item.http_status != null || item.endpoint) && <br />}
             Error type: {item.error_type}
           </p>
+          {prediction && (
+            <section aria-label="Predicted root cause">
+              <h3>Predicted root cause</h3>
+              <p>
+                Predicted category · {label(prediction.category)} (
+                {Math.round(prediction.confidence * 100)}% confidence)
+              </p>
+              <ol>
+                {prediction.services.map((candidate) => (
+                  <li key={candidate.service_name}>
+                    <strong>{candidate.service_name}</strong> ·{' '}
+                    {Math.round(candidate.confidence * 100)}% confidence
+                  </li>
+                ))}
+              </ol>
+              <small>Based on recent error events only. Confidence scores are estimates.</small>
+            </section>
+          )}
+          {prediction === null && <p>Root cause prediction unavailable.</p>}
           {item.template && (
             <>
               <h3>Message template</h3>
