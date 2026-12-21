@@ -332,3 +332,27 @@ def test_server_cache_checks_timestamp_and_count_without_scanning_documents(stor
         store.search("registration", service="user-service")
         store.search("registration")
         assert read.call_count == 4
+
+
+def test_local_embeddings_are_offline_and_isolate_indexes(tmp_path, monkeypatch):
+    import sys
+    from unittest.mock import Mock
+
+    monkeypatch.setenv("EMBEDDING_MODEL_PATH", str(tmp_path))
+    settings = Settings(_env_file=None, embedding_local_only=False)
+    assert settings.embedding_model_path == tmp_path
+    with pytest.raises(KnowledgeUnavailable):
+        LocalEmbedder(settings).load()
+    weights = tmp_path / "model.safetensors"
+    weights.write_bytes(b"first")
+    factory = Mock()
+    factory.return_value.get_embedding_dimension.return_value = settings.embedding_dimension
+    monkeypatch.setitem(sys.modules, "sentence_transformers", Mock(SentenceTransformer=factory))
+    local = LocalEmbedder(settings)
+    local.load()
+    factory.assert_called_once_with(str(tmp_path.resolve()), revision=None, device="cpu",
+                                    local_files_only=True, trust_remote_code=False)
+    assert str(tmp_path) not in local.model_key
+    assert local.model_key != LocalEmbedder(Settings(embedding_model_path=None)).model_key
+    weights.write_bytes(b"second")
+    assert local.model_key != LocalEmbedder(settings).model_key

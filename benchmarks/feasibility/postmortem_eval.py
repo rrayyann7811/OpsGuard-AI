@@ -29,7 +29,7 @@ def split(docs):
     return labelled[::2], labelled[1::2]
 
 
-def evaluate(docs, mode):
+def evaluate(docs, mode, model_path=None):
     from qdrant_client import QdrantClient
     from app.config import Settings
     from app.knowledge_documents import prepare
@@ -37,7 +37,7 @@ def evaluate(docs, mode):
     from app.retrieval_metrics import calibrate, metrics, ranked_queries
 
     # Do not inherit a developer's alternate embedding model or remote database.
-    settings = Settings(embedding_local_only=False, qdrant_url="", **{
+    settings = Settings(embedding_model_path=model_path, embedding_local_only=bool(model_path), qdrant_url="", **{
         name: Settings.model_fields[name].default
         for name in ("embedding_model", "embedding_revision", "embedding_dimension", "knowledge_semantic_min_score")
     })
@@ -84,6 +84,7 @@ def main():
     parser.add_argument("--readme", type=Path, required=True)
     parser.add_argument("--backend", required=True)
     parser.add_argument("--embedder", choices=["tfidf", "minilm", "hybrid"], default="tfidf")
+    parser.add_argument("--model-path", type=Path)
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     sys.path.insert(0, args.backend)
@@ -93,7 +94,7 @@ def main():
     docs, validation = read_import(args.readme, "import-list", get_settings().knowledge_max_documents)
     report = {"schema_fit": validation, "by_category": dict(Counter(d.category for d in docs))}
     if not validation["invalid"]:
-        report["retrieval"] = evaluate(docs, args.embedder)
+        report["retrieval"] = evaluate(docs, args.embedder, args.model_path)
     output = json.dumps(report, indent=2)
     args.out.write_text(output)
     print(output)

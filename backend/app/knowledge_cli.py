@@ -85,7 +85,7 @@ def main():
             if store.status().get("indexed_incidents", 0) == 0:
                 parser.error("Index the curated dataset before evaluation")
             result = evaluate(store, json.loads(args.queries.read_text()))
-            result.update(measured_at=datetime.now(timezone.utc).isoformat(), python=platform.python_version(), platform=platform.platform(), device="cpu", model=settings.embedding_model, revision=settings.embedding_revision,
+            result.update(measured_at=datetime.now(timezone.utc).isoformat(), python=platform.python_version(), platform=platform.platform(), device="cpu", model=store.embedder.identity[0], revision=store.embedder.identity[1],
                 dimension=settings.embedding_dimension, mode="server" if settings.qdrant_url else "embedded-local",
                 dataset=str(args.dataset.relative_to(ROOT)) if args.dataset.is_relative_to(ROOT) else args.dataset.name)
             args.output.write_text(json.dumps(result, indent=2) + "\n")

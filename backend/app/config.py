@@ -41,6 +41,7 @@ class Settings(BaseSettings):
     qdrant_api_key: str = ""
     qdrant_path: str = str(Path(__file__).resolve().parents[2] / "knowledge/.qdrant")
     qdrant_collection: str = Field("opsguard_history_v1", pattern=r"^[a-zA-Z0-9_-]{1,64}$")
+    embedding_model_path: Path | None = None
     embedding_model: str = Field("sentence-transformers/all-MiniLM-L6-v2", min_length=1, max_length=300)
     embedding_revision: str = Field("c9745ed1d9f207416be6d2e6f8de32d1f16199bf", pattern=r"^[0-9a-f]{40}$")
     embedding_dimension: int = Field(384, ge=1, le=4096)
