@@ -38,6 +38,22 @@ export const scenarios = [
   "bounded-memory",
 ];
 
+const recordLimit = 1000;
+
+export async function saveRecord(records, data, store, datagen) {
+  const record = { id: randomUUID(), ...data };
+  if (store) await store(record.id, record);
+  // Other saves can finish during the write. Keep eviction and insertion synchronous.
+  if (datagen) {
+    while (records.size >= recordLimit)
+      records.delete(records.keys().next().value);
+  } else if (records.size >= recordLimit) {
+    fail(503, "StoreLimitReached", "Local record store is full");
+  }
+  records.set(record.id, record);
+  return record;
+}
+
 export function createApp(
   service,
   {
@@ -159,20 +175,15 @@ export function createApp(
   );
   const injecting =
     env.NODE_ENV === "development" && env.ENABLE_FAULT_INJECTION === "true";
+  const datagen = injecting && Boolean(env.FAULT_CONTROL_TOKEN);
   const store =
-    injecting && env.FAULT_CONTROL_TOKEN && env.STORE_PORT && env.PEER_URL
+    datagen && env.STORE_PORT && env.PEER_URL
       ? installRuntime(app, service, env, fail)
       : null;
   const ok = (res, data, status = 200) =>
     res.status(status).json({ success: true, data });
   const save = async (data, res) => {
-    if (records.size >= 1000 && injecting && env.FAULT_CONTROL_TOKEN)
-      records.delete(records.keys().next().value);
-    if (records.size >= 1000)
-      fail(503, "CapacityExceeded", "Local record capacity reached");
-    const record = { id: randomUUID(), ...data };
-    if (store) await store(record.id, record);
-    records.set(record.id, record);
+    const record = await saveRecord(records, data, store, datagen);
     ok(res, record, 201);
   };
   const retrieve = async (req, res) => {

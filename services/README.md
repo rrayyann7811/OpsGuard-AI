@@ -16,7 +16,7 @@ Fault injection is off by default. For a local service, prefix its start command
 
 Docker (from this directory): `docker compose up --build -d --wait`. Stop with `docker compose down`. This stack creates no persistent volumes. Never use `down -v` to stop this project.
 
-Data is in memory, limited to 1,000 records per process, and resets on restart. Registration and payments are simulations, with no passwords, authentication, external payment provider, or real money movement. Phase 3 dashboard cards now read real incident and health APIs.
+Each service keeps up to 1,000 records in memory and resets on restart. When full, production rejects new records with HTTP 503 (`StoreLimitReached`, `Local record store is full`). The development datagen runtime evicts oldest records on successful saves. Registration and payments are simulations, with no passwords, authentication, external payment provider, or real money movement. Phase 3 dashboard cards now read real incident and health APIs.
 
 
 ## FastAPI publication
