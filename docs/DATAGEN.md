@@ -44,3 +44,11 @@ Ten 120-second runs with five concurrent stacks gave eight faults and two baseli
 | Most errors excluding Dependency* | 3/8 | 37.5% |
 
 Later models must beat all three rules on the same held-out runs. This small check gives a provisional threshold of 37.5%. Both count rules picked order-service on every fault run. Rerun the rules on the larger evaluation set because eight faults give a noisy estimate. The separate database outage sample exercises the scenario omitted by this draw.
+
+### Batch 1000 leakage check
+
+The indexed batch contains 100 runs (20 baselines and 80 faults). Roots were
+order-service 28, user-service 26 and payment-service 26. Across all 80 faults,
+most errors got 19/80, first error 20/80 and most non-dependency errors 19/80.
+Always choosing order-service gives 28/80 (35%). These are whole-batch diagnostics,
+separate from the held-out scores in BENCHMARKS.md.

@@ -279,3 +279,400 @@ for mode in tfidf minilm hybrid; do
     --embedder "$mode" --out "benchmarks/feasibility/results/local/pm-$mode.json"
 done
 ```
+
+## Held-out root-cause attribution (Prompt 8)
+
+**Metrics onset led on top-1 service accuracy, 21/36 (58.3%, Wilson 95% CI
+42.2–72.9%).** It got 11/18 datagen and 10/18 Sock Shop faults. It knows
+the injection time, as do topology's latency check, BARO and NSigma. This
+measures attribution given a fault boundary, not fault detection. Similar
+cases led on category (17/36). The intervals below are marginal, not paired
+tests of differences. With two or three cases per scenario the estimates
+are particularly uncertain. Future comparisons should reuse these IDs and
+report any changes in available evidence.
+
+### Reproduction
+
+Use the backend Python environment with OpsGuard's cached MiniLM revision.
+The benchmark dependencies can be installed in a separate target directory.
+Run from the repository root with the original indexed batch present.
+
+```sh
+PY=backend/.venv/bin/python
+"$PY" -m pip install -r datasets/requirements-rca.txt
+"$PY" datasets/download.py
+"$PY" datasets/convert_rca.py
+REDACTION_SALT=public-offline-benchmark-only "$PY" scripts/evaluate-rca.py
+"$PY" -m pytest benchmarks/feasibility/test_rca.py -q
+"$PY" benchmarks/feasibility/heldout_eval.py --full --loghub datasets/raw --out /tmp/loghub-full.json
+```
+
+The public redaction setting is for repeatability on benchmark data only.
+Archives are checksum-verified against Zenodo and read in place. No raw
+files are extracted. Converted evidence and prediction caches live under
+ignored `datasets/generated/`. Cache keys include the split, evaluator,
+search and rule code, and training and test inputs. Clear `rca-cache/` there
+when changing runtime dependencies or settings. A cold repeat and cache
+replay gave identical tables.
+
+### Cases and evidence
+
+[RE2-SS](https://zenodo.org/records/14590730) from
+[RCAEval](https://github.com/phamquiluan/RCAEval) contributed 90 cases.
+Online Boutique would breach the 15 GB reserve. Train Ticket and LEMMA-RCA
+were excluded. The other 100 cases are exactly the batch-1000 index.
+[The fixed split](../datasets/splits.json) shuffles sorted IDs within
+source and scenario using Python seed 1000, rounding each 20% holdout
+independently. The 110/40/40 train/validation/test cases include 12/4/4
+baselines. Excluding these unlabelled roots leaves 98 solved training
+faults and 36 test faults (18 per source). Validation was unused.
+No features use directory names, labels or case IDs. Replicates can share
+fault patterns across partitions. This tests new runs of known scenarios.
+
+Each Sock Shop directory produces schema-validated labels, direct v2
+`events.jsonl` and datagen-shaped `metrics.jsonl`. The folder identifies
+service, component (fault type) and replicate (seed proxy). CPU, memory
+and disk map to capacity, delay, loss and socket to network. The recorded
+injection is the start and the observation end stands in for an unknown
+recovery time. Log levels are often blank. In those rows the converter
+uses error markers or HTTP 5xx while suppressing explicit lower levels.
+Upstream and connection-refused messages become DependencyError. This
+heuristic can miss failures or include unrelated errors.
+
+Full ten-second windows aligned to injection average one-second Istio
+request rates and latency quantiles (seconds to ms). Counts are estimated
+from rates. Quantiles are means of reported quantiles. Missing series within
+a window default to zero. Without an HTTP error counter, error_rate is the
+fraction of service log rows classified as errors (zero without logs).
+The seven services with Istio request series supply metrics. Datagen keeps
+its original request-based measurements. No traces are needed.
+
+### Scoring conventions
+
+- Each cell gives hits/cases, percent and a Wilson 95% interval in percent.
+  An abstention misses. The three leakage_check rules and majority emit one
+  service, so their top-3 scores equal top-1. The pooled training majority
+  is payment-service (18/98), distinct from order-service on the entire
+  datagen batch (28/80). Service-only methods use the training category
+  majority, capacity (32/98, tied with network, first observed wins).
+- Topology ranks services with logged errors or anomalous p95 by downstream
+  depth, then name. Static depths approximate the Sock Shop call paths
+  from front-end through orders and shipping to queue-master. Datagen's
+  reciprocal order/payment calls collapse to one level with user downstream.
+- Onset ranks the first upward deviation of at least three population
+  standard deviations from each service's own pre-fault error rate or p95.
+  Floors are 0.001 and 1 ms. Require two baseline points, omit nulls and
+  windows straddling injection, break ties by larger deviation then name.
+  RCAEval 1.12.3 BARO and NSigma rank the same two signals on complete
+  timestamps using robust and standard scaling, respectively. The library's
+  Sock Shop preprocessing mode removes time only. Deduplicate service ranks.
+- Similar cases uses OpsGuard KnowledgeStore hybrid search (BM25 and local
+  MiniLM, in-memory Qdrant) over training faults only. Text includes each
+  service/error type, count and first message excerpt. Generic document
+  fields keep labels out of search. Score gates are relaxed to return five
+  neighbors. Vote independently for service and category with ties broken
+  by retrieval order.
+- The evaluator accepts optional named callables via `run(plugins=...)`.
+  Each receives events and metrics and returns ranked services and category.
+  Set a unique `cache_version` for repeatable plugins. The `adapters` factory
+  exposes Ollama and managed Codex. Use `llm` with an evidence bundle,
+  statement parser and any required authorization arguments. No calls are
+  enabled by default. Incomplete model runs are omitted from scored rows.
+
+Ollama pending (not run).
+
+Codex pending (not run).
+
+
+#### All
+
+|Method|Top 1|Top 3|Category|
+|---|---|---|---|
+|most|5/36 13.9% [6.1, 28.7]|5/36 13.9% [6.1, 28.7]|11/36 30.6% [18.0, 46.9]|
+|first|3/36 8.3% [2.9, 21.8]|3/36 8.3% [2.9, 21.8]|11/36 30.6% [18.0, 46.9]|
+|non_dependency|5/36 13.9% [6.1, 28.7]|5/36 13.9% [6.1, 28.7]|11/36 30.6% [18.0, 46.9]|
+|majority|3/36 8.3% [2.9, 21.8]|3/36 8.3% [2.9, 21.8]|11/36 30.6% [18.0, 46.9]|
+|topology|7/36 19.4% [9.8, 35.0]|29/36 80.6% [65.0, 90.2]|11/36 30.6% [18.0, 46.9]|
+|onset|21/36 58.3% [42.2, 72.9]|33/36 91.7% [78.2, 97.1]|11/36 30.6% [18.0, 46.9]|
+|BARO|14/36 38.9% [24.8, 55.1]|33/36 91.7% [78.2, 97.1]|11/36 30.6% [18.0, 46.9]|
+|NSigma|13/36 36.1% [22.5, 52.4]|32/36 88.9% [74.7, 95.6]|11/36 30.6% [18.0, 46.9]|
+|similar|11/36 30.6% [18.0, 46.9]|30/36 83.3% [68.1, 92.1]|17/36 47.2% [32.0, 63.0]|
+
+#### datagen
+
+|Method|Top 1|Top 3|Category|
+|---|---|---|---|
+|most|5/18 27.8% [12.5, 50.9]|5/18 27.8% [12.5, 50.9]|2/18 11.1% [3.1, 32.8]|
+|first|3/18 16.7% [5.8, 39.2]|3/18 16.7% [5.8, 39.2]|2/18 11.1% [3.1, 32.8]|
+|non_dependency|5/18 27.8% [12.5, 50.9]|5/18 27.8% [12.5, 50.9]|2/18 11.1% [3.1, 32.8]|
+|majority|3/18 16.7% [5.8, 39.2]|3/18 16.7% [5.8, 39.2]|2/18 11.1% [3.1, 32.8]|
+|topology|7/18 38.9% [20.3, 61.4]|18/18 100.0% [82.4, 100.0]|2/18 11.1% [3.1, 32.8]|
+|onset|11/18 61.1% [38.6, 79.7]|17/18 94.4% [74.2, 99.0]|2/18 11.1% [3.1, 32.8]|
+|BARO|3/18 16.7% [5.8, 39.2]|17/18 94.4% [74.2, 99.0]|2/18 11.1% [3.1, 32.8]|
+|NSigma|3/18 16.7% [5.8, 39.2]|17/18 94.4% [74.2, 99.0]|2/18 11.1% [3.1, 32.8]|
+|similar|6/18 33.3% [16.3, 56.3]|18/18 100.0% [82.4, 100.0]|10/18 55.6% [33.7, 75.4]|
+
+#### datagen / bad_config_deploy
+
+|Method|Top 1|Top 3|Category|
+|---|---|---|---|
+|most|0/2 0.0% [0.0, 65.8]|0/2 0.0% [0.0, 65.8]|0/2 0.0% [0.0, 65.8]|
+|first|0/2 0.0% [0.0, 65.8]|0/2 0.0% [0.0, 65.8]|0/2 0.0% [0.0, 65.8]|
+|non_dependency|0/2 0.0% [0.0, 65.8]|0/2 0.0% [0.0, 65.8]|0/2 0.0% [0.0, 65.8]|
+|majority|0/2 0.0% [0.0, 65.8]|0/2 0.0% [0.0, 65.8]|0/2 0.0% [0.0, 65.8]|
+|topology|1/2 50.0% [9.5, 90.5]|2/2 100.0% [34.2, 100.0]|0/2 0.0% [0.0, 65.8]|
+|onset|1/2 50.0% [9.5, 90.5]|2/2 100.0% [34.2, 100.0]|0/2 0.0% [0.0, 65.8]|
+|BARO|0/2 0.0% [0.0, 65.8]|2/2 100.0% [34.2, 100.0]|0/2 0.0% [0.0, 65.8]|
+|NSigma|0/2 0.0% [0.0, 65.8]|2/2 100.0% [34.2, 100.0]|0/2 0.0% [0.0, 65.8]|
+|similar|0/2 0.0% [0.0, 65.8]|2/2 100.0% [34.2, 100.0]|2/2 100.0% [34.2, 100.0]|
+
+#### datagen / clock_skew
+
+|Method|Top 1|Top 3|Category|
+|---|---|---|---|
+|most|0/2 0.0% [0.0, 65.8]|0/2 0.0% [0.0, 65.8]|0/2 0.0% [0.0, 65.8]|
+|first|0/2 0.0% [0.0, 65.8]|0/2 0.0% [0.0, 65.8]|0/2 0.0% [0.0, 65.8]|
+|non_dependency|0/2 0.0% [0.0, 65.8]|0/2 0.0% [0.0, 65.8]|0/2 0.0% [0.0, 65.8]|
+|majority|0/2 0.0% [0.0, 65.8]|0/2 0.0% [0.0, 65.8]|0/2 0.0% [0.0, 65.8]|
+|topology|0/2 0.0% [0.0, 65.8]|2/2 100.0% [34.2, 100.0]|0/2 0.0% [0.0, 65.8]|
+|onset|0/2 0.0% [0.0, 65.8]|2/2 100.0% [34.2, 100.0]|0/2 0.0% [0.0, 65.8]|
+|BARO|0/2 0.0% [0.0, 65.8]|2/2 100.0% [34.2, 100.0]|0/2 0.0% [0.0, 65.8]|
+|NSigma|0/2 0.0% [0.0, 65.8]|2/2 100.0% [34.2, 100.0]|0/2 0.0% [0.0, 65.8]|
+|similar|0/2 0.0% [0.0, 65.8]|2/2 100.0% [34.2, 100.0]|2/2 100.0% [34.2, 100.0]|
+
+#### datagen / cpu_saturation
+
+|Method|Top 1|Top 3|Category|
+|---|---|---|---|
+|most|0/2 0.0% [0.0, 65.8]|0/2 0.0% [0.0, 65.8]|2/2 100.0% [34.2, 100.0]|
+|first|2/2 100.0% [34.2, 100.0]|2/2 100.0% [34.2, 100.0]|2/2 100.0% [34.2, 100.0]|
+|non_dependency|0/2 0.0% [0.0, 65.8]|0/2 0.0% [0.0, 65.8]|2/2 100.0% [34.2, 100.0]|
+|majority|1/2 50.0% [9.5, 90.5]|1/2 50.0% [9.5, 90.5]|2/2 100.0% [34.2, 100.0]|
+|topology|1/2 50.0% [9.5, 90.5]|2/2 100.0% [34.2, 100.0]|2/2 100.0% [34.2, 100.0]|
+|onset|1/2 50.0% [9.5, 90.5]|2/2 100.0% [34.2, 100.0]|2/2 100.0% [34.2, 100.0]|
+|BARO|0/2 0.0% [0.0, 65.8]|2/2 100.0% [34.2, 100.0]|2/2 100.0% [34.2, 100.0]|
+|NSigma|0/2 0.0% [0.0, 65.8]|2/2 100.0% [34.2, 100.0]|2/2 100.0% [34.2, 100.0]|
+|similar|1/2 50.0% [9.5, 90.5]|2/2 100.0% [34.2, 100.0]|1/2 50.0% [9.5, 90.5]|
+
+#### datagen / db_down
+
+|Method|Top 1|Top 3|Category|
+|---|---|---|---|
+|most|1/2 50.0% [9.5, 90.5]|1/2 50.0% [9.5, 90.5]|0/2 0.0% [0.0, 65.8]|
+|first|0/2 0.0% [0.0, 65.8]|0/2 0.0% [0.0, 65.8]|0/2 0.0% [0.0, 65.8]|
+|non_dependency|1/2 50.0% [9.5, 90.5]|1/2 50.0% [9.5, 90.5]|0/2 0.0% [0.0, 65.8]|
+|majority|1/2 50.0% [9.5, 90.5]|1/2 50.0% [9.5, 90.5]|0/2 0.0% [0.0, 65.8]|
+|topology|1/2 50.0% [9.5, 90.5]|2/2 100.0% [34.2, 100.0]|0/2 0.0% [0.0, 65.8]|
+|onset|2/2 100.0% [34.2, 100.0]|2/2 100.0% [34.2, 100.0]|0/2 0.0% [0.0, 65.8]|
+|BARO|0/2 0.0% [0.0, 65.8]|2/2 100.0% [34.2, 100.0]|0/2 0.0% [0.0, 65.8]|
+|NSigma|0/2 0.0% [0.0, 65.8]|2/2 100.0% [34.2, 100.0]|0/2 0.0% [0.0, 65.8]|
+|similar|1/2 50.0% [9.5, 90.5]|2/2 100.0% [34.2, 100.0]|1/2 50.0% [9.5, 90.5]|
+
+#### datagen / dependency_5xx
+
+|Method|Top 1|Top 3|Category|
+|---|---|---|---|
+|most|1/2 50.0% [9.5, 90.5]|1/2 50.0% [9.5, 90.5]|0/2 0.0% [0.0, 65.8]|
+|first|0/2 0.0% [0.0, 65.8]|0/2 0.0% [0.0, 65.8]|0/2 0.0% [0.0, 65.8]|
+|non_dependency|1/2 50.0% [9.5, 90.5]|1/2 50.0% [9.5, 90.5]|0/2 0.0% [0.0, 65.8]|
+|majority|0/2 0.0% [0.0, 65.8]|0/2 0.0% [0.0, 65.8]|0/2 0.0% [0.0, 65.8]|
+|topology|1/2 50.0% [9.5, 90.5]|2/2 100.0% [34.2, 100.0]|0/2 0.0% [0.0, 65.8]|
+|onset|2/2 100.0% [34.2, 100.0]|2/2 100.0% [34.2, 100.0]|0/2 0.0% [0.0, 65.8]|
+|BARO|0/2 0.0% [0.0, 65.8]|2/2 100.0% [34.2, 100.0]|0/2 0.0% [0.0, 65.8]|
+|NSigma|0/2 0.0% [0.0, 65.8]|2/2 100.0% [34.2, 100.0]|0/2 0.0% [0.0, 65.8]|
+|similar|0/2 0.0% [0.0, 65.8]|2/2 100.0% [34.2, 100.0]|0/2 0.0% [0.0, 65.8]|
+
+#### datagen / expired_credentials
+
+|Method|Top 1|Top 3|Category|
+|---|---|---|---|
+|most|0/2 0.0% [0.0, 65.8]|0/2 0.0% [0.0, 65.8]|0/2 0.0% [0.0, 65.8]|
+|first|0/2 0.0% [0.0, 65.8]|0/2 0.0% [0.0, 65.8]|0/2 0.0% [0.0, 65.8]|
+|non_dependency|0/2 0.0% [0.0, 65.8]|0/2 0.0% [0.0, 65.8]|0/2 0.0% [0.0, 65.8]|
+|majority|1/2 50.0% [9.5, 90.5]|1/2 50.0% [9.5, 90.5]|0/2 0.0% [0.0, 65.8]|
+|topology|1/2 50.0% [9.5, 90.5]|2/2 100.0% [34.2, 100.0]|0/2 0.0% [0.0, 65.8]|
+|onset|2/2 100.0% [34.2, 100.0]|2/2 100.0% [34.2, 100.0]|0/2 0.0% [0.0, 65.8]|
+|BARO|0/2 0.0% [0.0, 65.8]|2/2 100.0% [34.2, 100.0]|0/2 0.0% [0.0, 65.8]|
+|NSigma|0/2 0.0% [0.0, 65.8]|2/2 100.0% [34.2, 100.0]|0/2 0.0% [0.0, 65.8]|
+|similar|1/2 50.0% [9.5, 90.5]|2/2 100.0% [34.2, 100.0]|2/2 100.0% [34.2, 100.0]|
+
+#### datagen / memory_leak
+
+|Method|Top 1|Top 3|Category|
+|---|---|---|---|
+|most|0/2 0.0% [0.0, 65.8]|0/2 0.0% [0.0, 65.8]|0/2 0.0% [0.0, 65.8]|
+|first|0/2 0.0% [0.0, 65.8]|0/2 0.0% [0.0, 65.8]|0/2 0.0% [0.0, 65.8]|
+|non_dependency|0/2 0.0% [0.0, 65.8]|0/2 0.0% [0.0, 65.8]|0/2 0.0% [0.0, 65.8]|
+|majority|0/2 0.0% [0.0, 65.8]|0/2 0.0% [0.0, 65.8]|0/2 0.0% [0.0, 65.8]|
+|topology|1/2 50.0% [9.5, 90.5]|2/2 100.0% [34.2, 100.0]|0/2 0.0% [0.0, 65.8]|
+|onset|1/2 50.0% [9.5, 90.5]|1/2 50.0% [9.5, 90.5]|0/2 0.0% [0.0, 65.8]|
+|BARO|0/2 0.0% [0.0, 65.8]|1/2 50.0% [9.5, 90.5]|0/2 0.0% [0.0, 65.8]|
+|NSigma|0/2 0.0% [0.0, 65.8]|1/2 50.0% [9.5, 90.5]|0/2 0.0% [0.0, 65.8]|
+|similar|1/2 50.0% [9.5, 90.5]|2/2 100.0% [34.2, 100.0]|1/2 50.0% [9.5, 90.5]|
+
+#### datagen / network_partition
+
+|Method|Top 1|Top 3|Category|
+|---|---|---|---|
+|most|1/2 50.0% [9.5, 90.5]|1/2 50.0% [9.5, 90.5]|0/2 0.0% [0.0, 65.8]|
+|first|0/2 0.0% [0.0, 65.8]|0/2 0.0% [0.0, 65.8]|0/2 0.0% [0.0, 65.8]|
+|non_dependency|1/2 50.0% [9.5, 90.5]|1/2 50.0% [9.5, 90.5]|0/2 0.0% [0.0, 65.8]|
+|majority|0/2 0.0% [0.0, 65.8]|0/2 0.0% [0.0, 65.8]|0/2 0.0% [0.0, 65.8]|
+|topology|1/2 50.0% [9.5, 90.5]|2/2 100.0% [34.2, 100.0]|0/2 0.0% [0.0, 65.8]|
+|onset|1/2 50.0% [9.5, 90.5]|2/2 100.0% [34.2, 100.0]|0/2 0.0% [0.0, 65.8]|
+|BARO|1/2 50.0% [9.5, 90.5]|2/2 100.0% [34.2, 100.0]|0/2 0.0% [0.0, 65.8]|
+|NSigma|1/2 50.0% [9.5, 90.5]|2/2 100.0% [34.2, 100.0]|0/2 0.0% [0.0, 65.8]|
+|similar|1/2 50.0% [9.5, 90.5]|2/2 100.0% [34.2, 100.0]|0/2 0.0% [0.0, 65.8]|
+
+#### datagen / slow_dependency
+
+|Method|Top 1|Top 3|Category|
+|---|---|---|---|
+|most|2/2 100.0% [34.2, 100.0]|2/2 100.0% [34.2, 100.0]|0/2 0.0% [0.0, 65.8]|
+|first|1/2 50.0% [9.5, 90.5]|1/2 50.0% [9.5, 90.5]|0/2 0.0% [0.0, 65.8]|
+|non_dependency|2/2 100.0% [34.2, 100.0]|2/2 100.0% [34.2, 100.0]|0/2 0.0% [0.0, 65.8]|
+|majority|0/2 0.0% [0.0, 65.8]|0/2 0.0% [0.0, 65.8]|0/2 0.0% [0.0, 65.8]|
+|topology|0/2 0.0% [0.0, 65.8]|2/2 100.0% [34.2, 100.0]|0/2 0.0% [0.0, 65.8]|
+|onset|1/2 50.0% [9.5, 90.5]|2/2 100.0% [34.2, 100.0]|0/2 0.0% [0.0, 65.8]|
+|BARO|2/2 100.0% [34.2, 100.0]|2/2 100.0% [34.2, 100.0]|0/2 0.0% [0.0, 65.8]|
+|NSigma|2/2 100.0% [34.2, 100.0]|2/2 100.0% [34.2, 100.0]|0/2 0.0% [0.0, 65.8]|
+|similar|1/2 50.0% [9.5, 90.5]|2/2 100.0% [34.2, 100.0]|1/2 50.0% [9.5, 90.5]|
+
+#### rcaeval
+
+|Method|Top 1|Top 3|Category|
+|---|---|---|---|
+|most|0/18 0.0% [0.0, 17.6]|0/18 0.0% [0.0, 17.6]|9/18 50.0% [29.0, 71.0]|
+|first|0/18 0.0% [0.0, 17.6]|0/18 0.0% [0.0, 17.6]|9/18 50.0% [29.0, 71.0]|
+|non_dependency|0/18 0.0% [0.0, 17.6]|0/18 0.0% [0.0, 17.6]|9/18 50.0% [29.0, 71.0]|
+|majority|0/18 0.0% [0.0, 17.6]|0/18 0.0% [0.0, 17.6]|9/18 50.0% [29.0, 71.0]|
+|topology|0/18 0.0% [0.0, 17.6]|11/18 61.1% [38.6, 79.7]|9/18 50.0% [29.0, 71.0]|
+|onset|10/18 55.6% [33.7, 75.4]|16/18 88.9% [67.2, 96.9]|9/18 50.0% [29.0, 71.0]|
+|BARO|11/18 61.1% [38.6, 79.7]|16/18 88.9% [67.2, 96.9]|9/18 50.0% [29.0, 71.0]|
+|NSigma|10/18 55.6% [33.7, 75.4]|15/18 83.3% [60.8, 94.2]|9/18 50.0% [29.0, 71.0]|
+|similar|5/18 27.8% [12.5, 50.9]|12/18 66.7% [43.7, 83.7]|7/18 38.9% [20.3, 61.4]|
+
+#### rcaeval / cpu
+
+|Method|Top 1|Top 3|Category|
+|---|---|---|---|
+|most|0/3 0.0% [0.0, 56.1]|0/3 0.0% [0.0, 56.1]|3/3 100.0% [43.9, 100.0]|
+|first|0/3 0.0% [0.0, 56.1]|0/3 0.0% [0.0, 56.1]|3/3 100.0% [43.9, 100.0]|
+|non_dependency|0/3 0.0% [0.0, 56.1]|0/3 0.0% [0.0, 56.1]|3/3 100.0% [43.9, 100.0]|
+|majority|0/3 0.0% [0.0, 56.1]|0/3 0.0% [0.0, 56.1]|3/3 100.0% [43.9, 100.0]|
+|topology|0/3 0.0% [0.0, 56.1]|2/3 66.7% [20.8, 93.9]|3/3 100.0% [43.9, 100.0]|
+|onset|3/3 100.0% [43.9, 100.0]|3/3 100.0% [43.9, 100.0]|3/3 100.0% [43.9, 100.0]|
+|BARO|2/3 66.7% [20.8, 93.9]|3/3 100.0% [43.9, 100.0]|3/3 100.0% [43.9, 100.0]|
+|NSigma|2/3 66.7% [20.8, 93.9]|2/3 66.7% [20.8, 93.9]|3/3 100.0% [43.9, 100.0]|
+|similar|0/3 0.0% [0.0, 56.1]|1/3 33.3% [6.1, 79.2]|1/3 33.3% [6.1, 79.2]|
+
+#### rcaeval / delay
+
+|Method|Top 1|Top 3|Category|
+|---|---|---|---|
+|most|0/3 0.0% [0.0, 56.1]|0/3 0.0% [0.0, 56.1]|0/3 0.0% [0.0, 56.1]|
+|first|0/3 0.0% [0.0, 56.1]|0/3 0.0% [0.0, 56.1]|0/3 0.0% [0.0, 56.1]|
+|non_dependency|0/3 0.0% [0.0, 56.1]|0/3 0.0% [0.0, 56.1]|0/3 0.0% [0.0, 56.1]|
+|majority|0/3 0.0% [0.0, 56.1]|0/3 0.0% [0.0, 56.1]|0/3 0.0% [0.0, 56.1]|
+|topology|0/3 0.0% [0.0, 56.1]|2/3 66.7% [20.8, 93.9]|0/3 0.0% [0.0, 56.1]|
+|onset|2/3 66.7% [20.8, 93.9]|2/3 66.7% [20.8, 93.9]|0/3 0.0% [0.0, 56.1]|
+|BARO|1/3 33.3% [6.1, 79.2]|2/3 66.7% [20.8, 93.9]|0/3 0.0% [0.0, 56.1]|
+|NSigma|1/3 33.3% [6.1, 79.2]|2/3 66.7% [20.8, 93.9]|0/3 0.0% [0.0, 56.1]|
+|similar|0/3 0.0% [0.0, 56.1]|3/3 100.0% [43.9, 100.0]|2/3 66.7% [20.8, 93.9]|
+
+#### rcaeval / disk
+
+|Method|Top 1|Top 3|Category|
+|---|---|---|---|
+|most|0/3 0.0% [0.0, 56.1]|0/3 0.0% [0.0, 56.1]|3/3 100.0% [43.9, 100.0]|
+|first|0/3 0.0% [0.0, 56.1]|0/3 0.0% [0.0, 56.1]|3/3 100.0% [43.9, 100.0]|
+|non_dependency|0/3 0.0% [0.0, 56.1]|0/3 0.0% [0.0, 56.1]|3/3 100.0% [43.9, 100.0]|
+|majority|0/3 0.0% [0.0, 56.1]|0/3 0.0% [0.0, 56.1]|3/3 100.0% [43.9, 100.0]|
+|topology|0/3 0.0% [0.0, 56.1]|2/3 66.7% [20.8, 93.9]|3/3 100.0% [43.9, 100.0]|
+|onset|0/3 0.0% [0.0, 56.1]|2/3 66.7% [20.8, 93.9]|3/3 100.0% [43.9, 100.0]|
+|BARO|2/3 66.7% [20.8, 93.9]|3/3 100.0% [43.9, 100.0]|3/3 100.0% [43.9, 100.0]|
+|NSigma|2/3 66.7% [20.8, 93.9]|3/3 100.0% [43.9, 100.0]|3/3 100.0% [43.9, 100.0]|
+|similar|1/3 33.3% [6.1, 79.2]|2/3 66.7% [20.8, 93.9]|1/3 33.3% [6.1, 79.2]|
+
+#### rcaeval / loss
+
+|Method|Top 1|Top 3|Category|
+|---|---|---|---|
+|most|0/3 0.0% [0.0, 56.1]|0/3 0.0% [0.0, 56.1]|0/3 0.0% [0.0, 56.1]|
+|first|0/3 0.0% [0.0, 56.1]|0/3 0.0% [0.0, 56.1]|0/3 0.0% [0.0, 56.1]|
+|non_dependency|0/3 0.0% [0.0, 56.1]|0/3 0.0% [0.0, 56.1]|0/3 0.0% [0.0, 56.1]|
+|majority|0/3 0.0% [0.0, 56.1]|0/3 0.0% [0.0, 56.1]|0/3 0.0% [0.0, 56.1]|
+|topology|0/3 0.0% [0.0, 56.1]|2/3 66.7% [20.8, 93.9]|0/3 0.0% [0.0, 56.1]|
+|onset|2/3 66.7% [20.8, 93.9]|3/3 100.0% [43.9, 100.0]|0/3 0.0% [0.0, 56.1]|
+|BARO|2/3 66.7% [20.8, 93.9]|3/3 100.0% [43.9, 100.0]|0/3 0.0% [0.0, 56.1]|
+|NSigma|1/3 33.3% [6.1, 79.2]|3/3 100.0% [43.9, 100.0]|0/3 0.0% [0.0, 56.1]|
+|similar|2/3 66.7% [20.8, 93.9]|3/3 100.0% [43.9, 100.0]|1/3 33.3% [6.1, 79.2]|
+
+#### rcaeval / mem
+
+|Method|Top 1|Top 3|Category|
+|---|---|---|---|
+|most|0/3 0.0% [0.0, 56.1]|0/3 0.0% [0.0, 56.1]|3/3 100.0% [43.9, 100.0]|
+|first|0/3 0.0% [0.0, 56.1]|0/3 0.0% [0.0, 56.1]|3/3 100.0% [43.9, 100.0]|
+|non_dependency|0/3 0.0% [0.0, 56.1]|0/3 0.0% [0.0, 56.1]|3/3 100.0% [43.9, 100.0]|
+|majority|0/3 0.0% [0.0, 56.1]|0/3 0.0% [0.0, 56.1]|3/3 100.0% [43.9, 100.0]|
+|topology|0/3 0.0% [0.0, 56.1]|2/3 66.7% [20.8, 93.9]|3/3 100.0% [43.9, 100.0]|
+|onset|2/3 66.7% [20.8, 93.9]|3/3 100.0% [43.9, 100.0]|3/3 100.0% [43.9, 100.0]|
+|BARO|2/3 66.7% [20.8, 93.9]|2/3 66.7% [20.8, 93.9]|3/3 100.0% [43.9, 100.0]|
+|NSigma|2/3 66.7% [20.8, 93.9]|3/3 100.0% [43.9, 100.0]|3/3 100.0% [43.9, 100.0]|
+|similar|1/3 33.3% [6.1, 79.2]|1/3 33.3% [6.1, 79.2]|2/3 66.7% [20.8, 93.9]|
+
+#### rcaeval / socket
+
+|Method|Top 1|Top 3|Category|
+|---|---|---|---|
+|most|0/3 0.0% [0.0, 56.1]|0/3 0.0% [0.0, 56.1]|0/3 0.0% [0.0, 56.1]|
+|first|0/3 0.0% [0.0, 56.1]|0/3 0.0% [0.0, 56.1]|0/3 0.0% [0.0, 56.1]|
+|non_dependency|0/3 0.0% [0.0, 56.1]|0/3 0.0% [0.0, 56.1]|0/3 0.0% [0.0, 56.1]|
+|majority|0/3 0.0% [0.0, 56.1]|0/3 0.0% [0.0, 56.1]|0/3 0.0% [0.0, 56.1]|
+|topology|0/3 0.0% [0.0, 56.1]|1/3 33.3% [6.1, 79.2]|0/3 0.0% [0.0, 56.1]|
+|onset|1/3 33.3% [6.1, 79.2]|3/3 100.0% [43.9, 100.0]|0/3 0.0% [0.0, 56.1]|
+|BARO|2/3 66.7% [20.8, 93.9]|3/3 100.0% [43.9, 100.0]|0/3 0.0% [0.0, 56.1]|
+|NSigma|2/3 66.7% [20.8, 93.9]|2/3 66.7% [20.8, 93.9]|0/3 0.0% [0.0, 56.1]|
+|similar|1/3 33.3% [6.1, 79.2]|2/3 66.7% [20.8, 93.9]|0/3 0.0% [0.0, 56.1]|
+
+### Loghub-2.0 grouping at scale
+
+[Loghub-2.0](https://github.com/logpai/Loghub-2.0) provides 14 ZIPs on
+[Zenodo](https://zenodo.org/records/8275861). The full mode streams each
+structured CSV in file order, using Content and EventId, stopping at
+200,000 records per system. This separate grouping check scored 2,051,799
+records. A record counts only when its entire predicted group equals its
+reference group within that prefix. These are descriptive grouping scores,
+not independent RCA trials. No production grouping or retrieval code changed.
+
+| Sample | Systems | Legacy mean | Template mean |
+|---|---:|---:|---:|
+| Original 2k tuned | 7 | 0.307071 | 0.867857 |
+| Original 2k unseen | 9 | 0.229000 | 0.812778 |
+| Full capped tuned | 6 | 0.219517 | 0.883650 |
+| Full capped unseen | 8 | 0.164500 | 0.694575 |
+
+Means weight systems equally. Coverage and reference labels differ across
+releases, so changes cannot be attributed solely to sample size.
+
+| System | Split | Records | Legacy | Template |
+|---|---|---:|---:|---:|
+| Apache | tuned | 51,978 | 0.1458 | 0.9965 |
+| BGL | tuned | 200,000 | 0.1266 | 0.9995 |
+| HDFS | tuned | 200,000 | 0.0000 | 0.9997 |
+| HPC | unseen | 200,000 | 0.5508 | 0.8975 |
+| Hadoop | tuned | 179,993 | 0.1263 | 0.9149 |
+| HealthApp | unseen | 200,000 | 0.0888 | 0.9395 |
+| Linux | unseen | 23,921 | 0.1597 | 0.8301 |
+| Mac | unseen | 100,314 | 0.2703 | 0.8357 |
+| OpenSSH | unseen | 200,000 | 0.0314 | 0.7117 |
+| OpenStack | tuned | 200,000 | 0.4495 | 0.3929 |
+| Proxifier | unseen | 21,320 | 0.0000 | 0.0153 |
+| Spark | unseen | 200,000 | 0.0349 | 0.3953 |
+| Thunderbird | unseen | 200,000 | 0.1801 | 0.9315 |
+| Zookeeper | tuned | 74,273 | 0.4689 | 0.9984 |
+
+Free space on this Mac (rounded by df) was 12 GiB before downloads, 10 GiB
+just after downloads and 11 GiB at completion after removing partial copies.
+The verified archives use about 1.2 GiB and converted Sock Shop data 87 MiB.

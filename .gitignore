@@ -79,3 +79,4 @@ Thumbs.db
 
 /datasets/generated/
 !/datasets/sample/*.jsonl
+/datasets/raw/
