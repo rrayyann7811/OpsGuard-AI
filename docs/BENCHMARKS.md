@@ -1195,6 +1195,18 @@ API, whose shorter evidence window differs. Full offline accuracy should
 not be attributed to the UI. Hybrid postmortem held-out precision@3
 (51 queries) stayed at 33.33% before and after.
 
+**Interpretation.** With the simple detector on test_b, similar cases alone
+reach 54/80 (67.5%) and the ranker reaches 55/80 (68.8%) versus BARO at
+16/80. Most of the gain appears to come from recognising recurring failure
+patterns in a system with training history. Batch-3000 and batch-5000
+come from the same generator. On Sock Shop the ranker does not beat BARO
+(10/18 versus 11/18). Event-only predictions, the mode the live API uses
+today, score 10/36 on the original test and 3/18 on Sock Shop, so
+ROOT_CAUSE_RANKER_ENABLED stays off until live metrics are available.
+Isolation Forest is better for reducing alert noise, cutting early alerts
+from 18 to 4 and false alerts on clean test_b runs from 18/20 to 8/20.
+It misses 6/36 faults, so RCA keeps the simple detector for now.
+
 ### Reproduction
 
 Use the backend RAG environment with datasets/requirements-rca.txt,
