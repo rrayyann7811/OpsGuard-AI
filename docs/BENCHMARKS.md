@@ -1641,3 +1641,38 @@ export PYTHONPATH=backend:. HF_HUB_OFFLINE=1 TZ=UTC
 backend/.venv/bin/python scripts/slo_rank.py > /tmp/slo-ranks.jsonl
 backend/.venv/bin/python scripts/slo_replay.py /tmp/slo-ranks.jsonl
 ```
+
+### Direct-neighbour outage replay after PR #24
+
+This rerun supersedes the outage results above. It uses the same frozen
+ranker outputs and compressed burn settings. Grouping runs at 30-second
+ticks in each recording, starting 30 seconds after the earliest member
+start. Affected services are distinct services with incident signatures or
+burn episodes. Metrics alone do not count. A direct edge between affected
+services is required to open an outage.
+
+| Measure | test | test_b (batch-5000) |
+|---|---:|---:|
+| Baselines with any outage, before → after | 4/4 → 4/4 | 20/20 → 18/20 |
+| Faults with exactly one outage, before → after | 17/36 → 17/36 | 80/80 → 80/80 |
+| Faults touching one service | 8/36 | 0/80 |
+| Outages on those single-service faults | 0 | 0 |
+| Multi-service faults | 28 | 80 |
+| Earliest outage origin top-1 on multi-service faults | 11/28 (39.3%) | 55/80 (68.8%) |
+| Ranker alone on the same multi-service faults | 16/28 (57.1%) | 55/80 (68.8%) |
+
+Missing outages count as origin misses. The original split includes Sock
+Shop services without dependency edges in this replay. A single outage
+does not imply that all signatures joined it. Full-run predictions may
+use evidence unavailable at opening time.
+
+Ordinary errors, including HTTP 400 events, remain incident inputs. Of
+the 20 synthetic test_b baselines, 15 recorded incidents on all three
+services and three on order and user. The remaining two touched only
+payment and user, which have no direct edge. Grouping still produces
+outages on 90% of these baselines. Requiring multiple services cannot
+by itself filter routine errors on neighbouring services.
+
+The separate feasibility replay (`bash benchmarks/feasibility/run.sh --skip-load`)
+retained 0.9930 grouping accuracy before and after, with 118 groups
+from 3,573 events.

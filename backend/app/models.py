@@ -44,6 +44,7 @@ class Incident(Base):
     __table_args__ = (
         CheckConstraint("status IN ('OPEN','INVESTIGATING','RESOLVED')"),
         CheckConstraint("occurrence_count >= 1"),
+        Index("ix_incident_outage_start", "outage_id", "first_seen"),
         Index("ix_incident_dedup", "error_signature", "status", "last_received_at"),
     )
 
@@ -178,6 +179,7 @@ class Alert(Base):
     rates: Mapped[list] = mapped_column(JSON)
 
 
+Index("ix_alert_outage_start", Alert.outage_id, Alert.started)
 Index("uq_firing_alert", Alert.service, Alert.objective, unique=True,
       sqlite_where=Alert.resolved.is_(None), postgresql_where=Alert.resolved.is_(None))
 

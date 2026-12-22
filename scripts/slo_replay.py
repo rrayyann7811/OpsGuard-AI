@@ -13,7 +13,6 @@ from app.database import Base, build_engine
 from app.models import Incident, Alert, Outage, Service
 from app.observations import load, detect, request_windows
 from app.slo import Targets, signals, paging, reconcile
-from training.anomaly.data import cases
 
 config = Settings(
     _env_file=None,
@@ -93,22 +92,33 @@ def replay(events, metrics, rank):
                 )
             )
         db.flush()
-        reconcile(
-            db,
-            config,
-            datetime.now(),
-            lambda *_: {"services": [{"service_name": rank}]} if rank else None,
-        )
+        starts = list(incidents.values()) + [a.started for a in pages]
+        services = {s for s, _, _ in incidents} | {a.service for a in pages}
+        if starts:
+            # Evaluate at the first 30-second tick after each start, in run time.
+            first = min(starts)
+            interval = timedelta(seconds=30)
+            ticks = sorted({max(1, -((first - t) // interval)) for t in starts})
+            for tick in ticks:
+                reconcile(
+                    db,
+                    config,
+                    first + interval * tick,
+                    lambda *_: {"services": [{"service_name": rank}]} if rank else None,
+                )
+                db.flush()
         groups = list(db.scalars(select(Outage).order_by(Outage.started)))
         return (
             sorted(a.started for a in pages),
             len(groups),
-            len(incidents),
+            len(services),
             groups[0].origin if groups else None,
         )
 
 
 if __name__ == "__main__":
+    from training.anomaly.data import cases
+
     ranks = dict(json.loads(line) for line in open(sys.argv[1]))
     for part in ("test", "test_b"):
         stats = Counter()
@@ -130,11 +140,15 @@ if __name__ == "__main__":
                     stats[key + " false"] += bool(times)
                 continue
             stats["fault"] += 1
-            stats["single"] += n == 1 and count > 0
-            stats["multi"] += count > 1
-            stats["collapsed"] += count > 1 and n == 1
-            stats["origin"] += origin == label["root_cause_service"]
-            stats["rank"] += rank == label["root_cause_service"]
+            stats["exactly_one"] += n == 1
+            stats["one_service"] += count == 1
+            stats["no_services"] += count == 0
+            if count < 2:
+                assert n == 0
+            else:
+                stats["multi"] += 1
+                stats["origin"] += origin == label["root_cause_service"]
+                stats["rank"] += rank == label["root_cause_service"]
             start = stamp(label["fault_start"])
             for key, times in alerts.items():
                 stats[key + " any"] += bool(times)

@@ -34,10 +34,18 @@ episodes after restart. There is no backfill of pages during downtime.
 
 Viewers can read `GET /api/outages` or open **Overview → Outages**.
 Incident detail includes nullable `outage_id`. Members are ordered by UTC
-start and show the latest status. Membership spans at most
-`OUTAGE_WINDOW_SECONDS` (default 120) from earliest to latest start in
-one undirected dependency component. Set depends_on on registered services
-to enable cross-service grouping. The first available incident prediction
+start and show the latest status. An outage opens only when at least two distinct affected services share
+a direct `depends_on` edge in either direction. Incidents and SLO alerts
+both count. A pending incident keeps a null outage ID and generates no
+outage notifications. Alert notifications continue independently.
+
+Every 30 seconds, only unassigned starts in the last
+`OUTAGE_WINDOW_SECONDS` (default 120, inclusive) qualify for grouping and
+incident scoring. Each additional service must directly neighbour an
+affected service in the outage. In A → B → C, A and C stay separate until
+B is affected too. The entire span from earliest to latest start must fit
+the window. Assigned members continue to propagate status after it expires.
+Existing outage history is retained. The first available incident prediction
 at assignment supplies the probable origin. Without one, prefer the first
 affected dependency, then the earliest member. An outage closes when
 all members resolve.
