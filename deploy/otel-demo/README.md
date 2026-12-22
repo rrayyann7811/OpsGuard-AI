@@ -32,8 +32,8 @@ export OPSGUARD_ENDPOINT=http://host.docker.internal:58000
 export OPSGUARD_EMAIL=trial@example.org
 export OPSGUARD_PASSWORD="$(openssl rand -hex 24)"
 deploy/otel-demo/register.sh
-printf '%s\n%s\n' "$OPSGUARD_PASSWORD" "$OPSGUARD_PASSWORD" |
-  backend/.venv/bin/python -m app.users_cli create "$OPSGUARD_EMAIL" --role viewer
+(cd backend && printf '%s\n%s\n' "$OPSGUARD_PASSWORD" "$OPSGUARD_PASSWORD" |
+  .venv/bin/python -m app.users_cli create "$OPSGUARD_EMAIL" --role viewer)
 backend/.venv/bin/python -m uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 58000 >"$trial/api.log" 2>&1 &
 api_pid=$!
 ```
@@ -43,7 +43,7 @@ the uncalibrated smoke database. Use one backend writer. The trial shell
 exports compressed burn pairs of 120/60 and 240/120 seconds, a 30-second
 recovery hold, and SLO_OUTAGE_ALERTS_ONLY=true. In this mode outages close
 when all linked alerts recover. Incident records retain their own status.
-Production keeps its original windows and requires every member to resolve.
+The setting defaults to false in the application and Compose. Production keeps its original windows and requires every member to resolve.
 The trial also sets LOCUST_USERS=25 to give low-volume services more traffic.
 
 ## Connect the demo

@@ -78,7 +78,7 @@ class FlagUI:
             for _ in range(20):
                 if self.idle():
                     return
-                time.sleep(.25)
+                time.sleep(0.25)
             raise RuntimeError("Flag reset failed")
 
     def idle(self):
@@ -114,17 +114,22 @@ class OpsGuard:
 
     def status(self):
         try:
-            with self.browser.open(self.base+"slos/status", timeout=10) as response:
+            with self.browser.open(self.base + "slos/status", timeout=10) as response:
                 return json.load(response)
         except HTTPError as exc:
             if exc.code != 401:
                 raise
-        data = dict(email=os.environ["OPSGUARD_EMAIL"], password=os.environ["OPSGUARD_PASSWORD"])
-        req = Request(self.base+"auth/login", data=json.dumps(data).encode(),
-                      headers={"Content-Type":"application/json","X-CSRF-Token":"login"})
+        data = dict(
+            email=os.environ["OPSGUARD_EMAIL"], password=os.environ["OPSGUARD_PASSWORD"]
+        )
+        req = Request(
+            self.base + "auth/login",
+            data=json.dumps(data).encode(),
+            headers={"Content-Type": "application/json", "X-CSRF-Token": "login"},
+        )
         with self.browser.open(req, timeout=10):
             pass
-        with self.browser.open(self.base+"slos/status", timeout=10) as response:
+        with self.browser.open(self.base + "slos/status", timeout=10) as response:
             return json.load(response)
 
 
@@ -141,21 +146,44 @@ def wait_clear(api, seconds, log, index, phase):
         elapsed = time.monotonic() - started
         clear = status["open_alerts"] == status["open_outages"] == 0
         if clear or elapsed >= seconds:
-            append(log, dict(index=index, phase=phase, at=now(), seconds=round(elapsed,3),
-                             timeout=not clear, **status))
+            append(
+                log,
+                dict(
+                    index=index,
+                    phase=phase,
+                    at=now(),
+                    seconds=round(elapsed, 3),
+                    timeout=not clear,
+                    **status,
+                ),
+            )
             if not clear:
-                raise TimeoutError(f"Run {index}: OpsGuard still active after {elapsed:.1f}s. See {log}")
+                raise TimeoutError(
+                    f"Run {index}: OpsGuard still active after {elapsed:.1f}s. See {log}"
+                )
             return elapsed
         time.sleep(min(5, seconds - elapsed))
 
 
 def resume(path, schedule, seed):
-    rows = [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+    rows = (
+        [json.loads(line) for line in path.read_text().splitlines()]
+        if path.exists()
+        else []
+    )
     campaign_id = rows[0]["campaign"] if rows else str(uuid4())
-    for i,row in enumerate(rows):
-        if (row["campaign"] != campaign_id or row["seed"] != seed or row["index"] != i
-                or i >= len(schedule) or row["flag"] != schedule[i] or not row["end"]):
-            raise ValueError("Labels do not match this schedule. Use the original options or a new output.")
+    for i, row in enumerate(rows):
+        if (
+            row["campaign"] != campaign_id
+            or row["seed"] != seed
+            or row["index"] != i
+            or i >= len(schedule)
+            or row["flag"] != schedule[i]
+            or not row["end"]
+        ):
+            raise ValueError(
+                "Labels do not match this schedule. Use the original options or a new output."
+            )
     return campaign_id, len(rows)
 
 
@@ -177,7 +205,9 @@ def campaign(args, ui, api=None):
             quiet = now()
             print(i + 1, flag or "baseline", quiet, flush=True)
             time.sleep(args.quiet_seconds)
-            waited += wait_clear(api, max(0,args.max_wait_seconds-waited), log, i, "before_run")
+            waited += wait_clear(
+                api, max(0, args.max_wait_seconds - waited), log, i, "before_run"
+            )
             if not ui.idle():
                 raise RuntimeError("Unexpected enabled flag")
             service, variant = FLAGS[flag] if flag else (None, None)
@@ -190,9 +220,21 @@ def campaign(args, ui, api=None):
             time.sleep(args.fault_minutes * 60)
             end = now()
             ui.reset()
-            append(args.output, dict(campaign=campaign_id,seed=args.seed,index=i,
-                flag=flag,variant=variant,service=service,quiet_start=quiet,
-                start=start,end=end,wait_seconds=round(waited,3)))
+            append(
+                args.output,
+                dict(
+                    campaign=campaign_id,
+                    seed=args.seed,
+                    index=i,
+                    flag=flag,
+                    variant=variant,
+                    service=service,
+                    quiet_start=quiet,
+                    start=start,
+                    end=end,
+                    wait_seconds=round(waited, 3),
+                ),
+            )
     finally:
         ui.reset()
 

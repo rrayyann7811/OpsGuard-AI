@@ -116,7 +116,9 @@ def signals(rows, slo, at, config):
                 target,
                 threshold,
             )
-            rates.append(rate if n >= (slo.min_requests or config.slo_min_requests) else None)
+            rates.append(
+                rate if n >= (slo.min_requests or config.slo_min_requests) else None
+            )
         yield key, rates
 
 
@@ -171,8 +173,14 @@ def dashboard(db=Depends(get_db)):
 def open_counts(db=Depends(get_db)):
     alerts, outages = db.execute(
         select(
-            select(func.count()).select_from(Alert).where(Alert.resolved.is_(None)).scalar_subquery(),
-            select(func.count()).select_from(Outage).where(Outage.resolved.is_(None)).scalar_subquery(),
+            select(func.count())
+            .select_from(Alert)
+            .where(Alert.resolved.is_(None))
+            .scalar_subquery(),
+            select(func.count())
+            .select_from(Outage)
+            .where(Outage.resolved.is_(None))
+            .scalar_subquery(),
         )
     ).one()
     return dict(open_alerts=alerts, open_outages=outages)

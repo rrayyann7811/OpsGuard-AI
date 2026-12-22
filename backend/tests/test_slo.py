@@ -381,44 +381,56 @@ def test_recovery_interrupted_across_restarts(api):
 
 def test_service_minimum_and_clear_status(api):
     client, factory, settings = api
-    t=now()
-    settings.slo_windows=(120,60,240,120)
-    settings.slo_resolve_hold_seconds=0
+    t = now()
+    settings.slo_windows = (120, 60, 240, 120)
+    settings.slo_resolve_hold_seconds = 0
     with factory.begin() as db:
-        configure(db,name,targets,"test")
-        db.add(window(t,15,6,50))
-    evaluate(factory,settings,t+timedelta(seconds=15))
-    status="/api/slos/status"
-    assert client.get(status).json()==dict(open_alerts=0,open_outages=0)
+        configure(db, name, targets, "test")
+        db.add(window(t, 15, 6, 50))
+    evaluate(factory, settings, t + timedelta(seconds=15))
+    status = "/api/slos/status"
+    assert client.get(status).json() == dict(open_alerts=0, open_outages=0)
     with factory.begin() as db:
-        configure(db,name,targets.model_copy(update={"min_requests":10}),"test")
+        configure(db, name, targets.model_copy(update={"min_requests": 10}), "test")
     with factory.begin() as db:
-        assert configure(db,name,targets,"test")["min_requests"]==10
-    evaluate(factory,settings,t+timedelta(seconds=15))
-    assert client.get(status).json()==dict(open_alerts=1,open_outages=0)
+        assert configure(db, name, targets, "test")["min_requests"] == 10
+    evaluate(factory, settings, t + timedelta(seconds=15))
+    assert client.get(status).json() == dict(open_alerts=1, open_outages=0)
     with factory.begin() as db:
-        assert configure(db,name,Targets(**targets.model_dump()),"test")["min_requests"] is None
-    evaluate(factory,settings,t+timedelta(seconds=30))
-    assert client.get(status).json()["open_alerts"]==0
+        assert (
+            configure(db, name, Targets(**targets.model_dump()), "test")["min_requests"]
+            is None
+        )
+    evaluate(factory, settings, t + timedelta(seconds=30))
+    assert client.get(status).json()["open_alerts"] == 0
     with pytest.raises(ValueError):
-        Targets(**dict(targets.model_dump(),min_requests=0))
+        Targets(**dict(targets.model_dump(), min_requests=0))
 
 
-@pytest.mark.parametrize("trial",[True,False])
+@pytest.mark.parametrize("trial", [True, False])
 def test_trial_recovery_leaves_incident_open(api, trial):
     client, factory, settings = api
-    settings.slo_windows=(120,60,240,120)
-    settings.slo_outage_alerts_only=trial
-    settings.slo_resolve_hold_seconds=0
-    post(client,dict(event(),service_name="order-service"))
-    t=now()
+    settings.slo_windows = (120, 60, 240, 120)
+    settings.slo_outage_alerts_only = trial
+    settings.slo_resolve_hold_seconds = 0
+    post(client, dict(event(), service_name="order-service"))
+    t = now()
     with factory.begin() as db:
-        configure(db,name,targets,"test")
-        db.get(Service,"order-service").depends_on=[name]
-        db.add(window(t,100,10,50))
-    evaluate(factory,settings,t+timedelta(seconds=20))
-    assert client.get("/api/slos/status").json()==dict(open_alerts=1,open_outages=1)
-    evaluate(factory,settings,t+timedelta(seconds=270))
-    assert client.get("/api/slos/status").json()==dict(open_alerts=0,open_outages=int(not trial))
+        configure(db, name, targets, "test")
+        db.get(Service, "order-service").depends_on = [name]
+        db.add(window(t, 100, 10, 50))
+    evaluate(factory, settings, t + timedelta(seconds=20))
+    assert client.get("/api/slos/status").json() == dict(open_alerts=1, open_outages=1)
+    evaluate(factory, settings, t + timedelta(seconds=270))
+    assert client.get("/api/slos/status").json() == dict(
+        open_alerts=0, open_outages=int(not trial)
+    )
     with factory() as db:
-        assert db.scalar(select(Incident)).status=="OPEN"
+        assert db.scalar(select(Incident)).status == "OPEN"
+
+
+def test_alert_only_recovery_requires_opt_in(monkeypatch):
+    from app.config import Settings
+
+    monkeypatch.delenv("SLO_OUTAGE_ALERTS_ONLY", raising=False)
+    assert Settings(_env_file=None).slo_outage_alerts_only is False
