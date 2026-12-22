@@ -133,3 +133,7 @@ with different traffic volumes may need different thresholds.
 With the optional ranker disabled or unavailable, no rank bonus applies.
 The UI suggests reviewing a rollback only for a likely change on the
 first-ranked service. An operator still needs to verify causality.
+
+When the ranker predicts network, hardware or capacity with category
+confidence of at least 0.60, the label is capped at possible regardless
+of score. The order stays the same and the rollback note is suppressed.

@@ -360,3 +360,12 @@ def test_existing_github_records_backfilled(tmp_path):
             None,
         ]
     engine.dispose()
+
+
+@pytest.mark.parametrize("category", ["network", "capacity", "hardware"])
+def test_category_guard(category):
+    from app.correlation import suspect_label
+    assert suspect_label(100, dict(category=category, confidence=.6)) == "possible"
+    assert suspect_label(70, dict(category=category, confidence=.59)) == "likely"
+    assert suspect_label(100, dict(category="config", confidence=.9)) == "likely"
+    assert suspect_label(70, None) == "likely"
