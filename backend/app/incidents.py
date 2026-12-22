@@ -349,6 +349,7 @@ def list_incidents(page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, 
 def detail(incident_id: UUID, db: Session = Depends(get_db)):
     row = find(db, incident_id)
     result = incident_json(row)
+    result["outage_id"] = row.outage_id
     settings = get_settings()
     saved = db.get(learning.InvestigationFeedback, row.id)
     if saved:

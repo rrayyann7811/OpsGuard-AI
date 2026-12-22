@@ -1,0 +1,168 @@
+from datetime import timedelta
+from sqlalchemy import select
+from sqlalchemy.orm import sessionmaker
+import pytest
+from app.models import (
+    Alert,
+    Audit,
+    Notification,
+    Outage,
+    RequestMetric,
+    Service,
+    User,
+    now,
+)
+from app.slo import burn, paging, evaluate, configure, Targets
+from test_incidents import api, post, event
+from test_accounts import secure, signin
+
+targets = Targets(availability=99.9, latency_ms=500, latency_target=99)
+name = "payment-service"
+
+
+def window(t, n=100, bad=2, p95=500):
+    return RequestMetric(
+        service_name=name,
+        timestamp=t,
+        seconds=10,
+        requests=n,
+        count_5xx=bad,
+        p95_ms=p95,
+        request_rate=n / 10,
+        error_rate=bad / n,
+    )
+
+
+def test_burn():
+    rows = [window(now()), window(now(), 900, 0, 50)]
+    assert burn(rows, 99.9)[1] == pytest.approx(2)
+    assert burn(rows, 99, 500) == (1000, 50)
+    assert burn([window(now(), 1000, 6)], 99.9)[1] == 6
+    assert not paging([14.4, 15, 6, 7])
+    assert not paging([20, 1, 1, 20])
+    assert paging([15, 15, None, None])
+    assert paging([None, None, 7, 7])
+    assert paging([None, None, 5, 5], 0.8)
+
+
+def test_restart(api):
+    client, factory, settings = api
+    t = now()
+    settings.slo_windows = (30, 10, 60, 20)
+    with factory.begin() as db:
+        configure(db, name, targets, "test")
+        db.add(window(t, 99))
+    evaluate(factory, settings, t + timedelta(seconds=10))
+    with factory() as db:
+        assert not db.scalar(select(Alert))
+    with factory.begin() as db:
+        db.add(window(t + timedelta(seconds=10)))
+    for delta in (20, 20, 80, 80):
+        evaluate(
+            sessionmaker(bind=factory.kw["bind"]),
+            settings,
+            t + timedelta(seconds=delta),
+        )
+    with factory() as db:
+        alerts = db.scalars(select(Alert)).all()
+        assert len(alerts) == 2 and all(a.resolved for a in alerts)
+        assert db.scalars(select(Outage)).one().resolved
+        assert (
+            len(
+                db.scalars(
+                    select(Notification).where(Notification.kind == "alert")
+                ).all()
+            )
+            == 4
+        )
+        assert db.scalars(
+            select(Notification.action)
+            .where(Notification.kind == "outage")
+            .order_by(Notification.id)
+        ).all() == ["open", "update", "update", "update", "resolve"]
+
+
+def test_connected(api):
+    client, factory, settings = api
+    with factory.begin() as db:
+        db.get(Service, "order-service").depends_on = [name]
+    for s in ("order-service", name, "user-service"):
+        post(client, dict(event(), service_name=s))
+    evaluate(factory, settings)
+    items = client.get("/api/outages").json()["items"]
+    assert len(items) == 2
+    assert next(g for g in items if len(g["members"]) == 2)["origin"] == name
+
+
+def test_admin(secure):
+    client, factory, _ = secure
+
+    def edit():
+        return client.put(
+            "/api/slos/" + name, headers=signin(client), json=targets.model_dump()
+        )
+
+    assert edit().is_success
+    with factory.begin() as db:
+        assert db.scalar(select(Audit).where(Audit.action == "slo.set")).target == name
+        db.get(User, "admin@example.org").role = "viewer"
+    assert edit().status_code == 403
+    assert client.get("/api/slos").is_success
+    assert client.get("/api/outages").is_success
+
+
+def test_cli_budget(api, monkeypatch):
+    from app import services_cli
+
+    client, factory, _ = api
+    monkeypatch.setattr(services_cli, "SessionLocal", factory)
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "services_cli",
+            "slo",
+            "set",
+            name,
+            "--availability",
+            "99.9",
+            "--latency-ms",
+            "500",
+            "--latency-target",
+            "99",
+        ],
+    )
+    services_cli.main()
+    with factory.begin() as db:
+        db.add(window(now() - timedelta(seconds=20), 1000, 1, 499))
+    item = next(
+        x for x in client.get("/api/slos").json()["items"] if x["service"] == name
+    )
+    assert item["availability"]["remaining"] == pytest.approx(0)
+    assert item["latency"]["remaining"] == 100
+
+
+def test_outage_link_and_boundary(api, monkeypatch):
+    client, factory, settings = api
+    settings.root_cause_ranker_enabled = True
+    monkeypatch.setattr(
+        "app.slo.prediction",
+        lambda *_: {"services": [{"service_name": "order-service"}]},
+    )
+    uid = post(client)["incident"]["id"]
+    evaluate(factory, settings)
+    g = client.get("/api/outages").json()["items"][0]
+    assert g["origin"] == "order-service" and g["ranked"]
+    assert (
+        client.get("/api/incidents/" + uid).json()["incident"]["outage_id"] == g["id"]
+    )
+    with factory.begin() as db:
+        db.add(
+            Alert(
+                service=name,
+                started=now() + timedelta(seconds=121),
+                rates=[20] * 4,
+                objective="latency",
+            )
+        )
+    evaluate(factory, settings)
+    assert len(client.get("/api/outages").json()["items"]) == 2

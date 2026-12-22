@@ -1590,3 +1590,54 @@ accuracy and 96.70% alert reduction. The local rerun measured 1,521.6
 events/s and 10.30 ms p99. The disposable harness opts out of interactive
 login for health polling and retains bearer authentication for ingestion.
 The Compose check exercises authenticated reads with Secure cookies.
+
+## SLO and outage replay (2026-12-22)
+
+The frozen splits contain 36 faults and 4 baselines on test and 80 faults
+and 20 baselines on test_b (batch-5000). Both detectors see the same
+complete ten-second windows via app.observations.request_windows. Where
+explicit counts are absent, timestamped 5xx events supply counts. The
+existing label-free detector compares against the prior mean plus three
+standard deviations. Both decisions are timed at window close.
+
+| Split | Detector | Any fault-run signal | Early first | First at/after injection | Median delay for those hits | Baselines alerted |
+|---|---|---:|---:|---:|---:|---:|
+| test | Burn | 26/36 | 4 | 22/36 | 6.13 s | 0/4 |
+| test | Existing | 35/36 | 18 | 17/36 | 5.00 s | 4/4 |
+| test_b | Burn | 80/80 | 17 | 63/80 | 5.96 s | 5/20 |
+| test_b | Existing | 80/80 | 16 | 64/80 | 4.88 s | 18/20 |
+
+The stricter first-hit measure excludes early signals even if a later page
+fires. Counting any post-start episode gives 24/36 and 79/80 for burn.
+The five affected test_b baselines produced seven burn episodes. The
+existing detector returns only its first signal.
+
+| Split | Exactly one outage with incidents | Outage origin top-1 | Ranker alone | Baselines with an outage |
+|---|---:|---:|---:|---:|
+| test | 17/36 (47.2%) | 21/36 (58.3%) | 21/36 | 4/4 |
+| test_b | 80/80 (100%) | 55/80 (68.8%) | 55/80 | 20/20 |
+
+Replay uses first occurrences per incident signature plus alert starts,
+the datagen service graph, and a 120-second span. Services without known
+edges stay isolated. Score the earliest outage, counting missing origins
+as misses. Full-run ranker predictions are shared with the standalone
+comparison, so this measures attribution after the run. Live predictions
+can have less evidence. Every baseline included ordinary error events,
+so grouping alone offered no baseline suppression.
+
+Limitations include synthetic traffic, a mixed original split including
+Sock Shop, and compressed long/short pairs of 30/10 and 60/20 seconds.
+Targets were 99.9% availability and 99% of p95 windows below 500 ms,
+minimum 100 requests. The replay evaluates every window, omitting the
+production scheduler delay. These figures cannot predict production
+paging volume. The separate feasibility replay (`bash benchmarks/feasibility/run.sh --skip-load`)
+held grouping accuracy at 0.9930 before and after (118 groups from 3,573 events).
+
+Reproduce from the repository root with the frozen datasets, ranker,
+cached embedding model and RCA dependencies installed.
+
+```sh
+export PYTHONPATH=backend:. HF_HUB_OFFLINE=1 TZ=UTC
+backend/.venv/bin/python scripts/slo_rank.py > /tmp/slo-ranks.jsonl
+backend/.venv/bin/python scripts/slo_replay.py /tmp/slo-ranks.jsonl
+```

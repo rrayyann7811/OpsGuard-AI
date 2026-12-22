@@ -31,6 +31,8 @@ POST integrations/github""",
 POST auth/logout
 GET health
 GET ops-health
+GET slos
+GET outages
 GET incidents
 GET incidents/summary
 GET incidents/{incident_id}
@@ -58,6 +60,7 @@ POST incidents/{incident_id}/investigate
 POST investigations/{id}/cancel""",
     "admin": """POST investigations/runtime/acknowledge-stop
 PATCH services/{name}
+PUT slos/{name}
 GET admin/audit
 GET admin/users
 POST admin/users

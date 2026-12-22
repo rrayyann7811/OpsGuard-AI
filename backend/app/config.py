@@ -11,6 +11,17 @@ SourceSuffix = Annotated[str, Field(pattern=r"^\.[a-zA-Z0-9]+$")]
 
 
 class Settings(BaseSettings):
+    outage_window_seconds: int = Field(120, ge=0)
+    slo_min_requests: int = Field(100, ge=1)
+    slo_windows: tuple[int,int,int,int] = (3600,300,21600,1800)
+
+    @field_validator("slo_windows")
+    @classmethod
+    def valid_windows(cls, v):
+        if not (v[0]>=v[1]>=10 and v[2]>=v[3]>=10):
+            raise ValueError("Expected long/short pairs in seconds")
+        return v
+
     auth_required: bool = True
     app_name: str = "OpsGuard AI"
     redaction_salt: SecretStr = SecretStr("")

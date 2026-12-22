@@ -172,8 +172,7 @@ def index(train, model_path=None, detector=None):
     return search, store
 
 
-def detect(events, metrics):
-    """Return the first anomalous full window's start without consulting labels."""
+def request_windows(events, metrics):
     failures = Counter()
     origins = {}
     for row in metrics:
@@ -189,7 +188,6 @@ def detect(events, metrics):
         failures[service, math.floor((time - origins[service]) / 10)] += meta.get(
             "count", 1
         )
-    history = defaultdict(list)
     for row in sorted(metrics, key=lambda r: datetime.fromisoformat(r["timestamp"])):
         if row["seconds"] != 10:
             continue
@@ -198,6 +196,14 @@ def detect(events, metrics):
         count = failures[service, round((time - origins[service]) / 10)]
         if row.get("count_5xx") is not None:
             count = row["count_5xx"]
+        yield dict(row, count_5xx=count), time
+
+
+def detect(events, metrics):
+    history = defaultdict(list)
+    for row, time in request_windows(events, metrics):
+        service = row["service_name"]
+        count = row["count_5xx"]
         rate = count / row["requests"] if row["requests"] else None
         for signal, value in (("5xx", rate), ("p95", row["p95_ms"])):
             if value is None:

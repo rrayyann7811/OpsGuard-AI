@@ -1,0 +1,49 @@
+# Service objectives and outages
+
+On a full deployment, register a service first. From backend run
+
+```sh
+python -m app.services_cli slo set payment-service --availability 99.9 --latency-ms 500 --latency-target 99
+```
+
+Admins can also use **Overview → Error budgets → Edit SLO** or
+`PUT /api/slos/{name}` with the session CSRF header and
+`{"availability":99.9,"latency_ms":500,"latency_target":99}`.
+Both writes record actor, service and action `slo.set`. Targets are percentages
+strictly between 0 and 100. The p95 threshold must be positive.
+
+Viewers can read `GET /api/slos`. Each registered service has targets or
+null. Configured services have availability and latency signals. Each
+reports percentage remaining over available data in the last seven days
+(negative means overspent) and a rates array in the response's windows order.
+Changing targets reinterprets retained data. Missing samples are null.
+Availability counts all requests except 5xx as successes. Latency weights
+each nonempty complete ten-second window equally and requires p95 strictly
+below the threshold. Missing counts or percentiles exclude that observation
+from the corresponding signal.
+
+Every 30 seconds the backend evaluates each objective. Burn is observed
+bad fraction divided by allowed bad fraction. Configure
+`SLO_WINDOWS=[3600,300,21600,1800]` in seconds. Both rates in the first
+pair must exceed 14.4 or both in the second must exceed 6. Each window
+requires `SLO_MIN_REQUESTS` (default 100). Partial history qualifies once
+traffic suffices. An episode stays firing while either eligible pair exceeds
+80% of its opening threshold. When neither does, including when traffic
+ages out, the same row resolves. The next evaluation resumes persisted
+episodes after restart. There is no backfill of pages during downtime.
+
+Viewers can read `GET /api/outages` or open **Overview → Outages**.
+Incident detail includes nullable `outage_id`. Members are ordered by UTC
+start and show the latest status. Membership spans at most
+`OUTAGE_WINDOW_SECONDS` (default 120) from earliest to latest start in
+one undirected dependency component. Set depends_on on registered services
+to enable cross-service grouping. The first available incident prediction
+at assignment supplies the probable origin. Without one, prefer the first
+affected dependency, then the earliest member. An outage closes when
+all members resolve.
+
+Each open, update or resolve appends a snapshot in `notifications_outbox`
+in the same transaction. Columns include sequential id, UTC created, kind
+(alert or outage), entity_id, action, JSON payload with state, and nullable
+sent_at. No external delivery runs. Alert rates change independently of
+outage membership and status.

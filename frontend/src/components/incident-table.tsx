@@ -1,4 +1,5 @@
 'use client';
+import Link from 'next/link';
 import { isHostedApi } from '@/lib/runtime-mode';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, Search, X } from 'lucide-react';
@@ -37,6 +38,11 @@ export function IncidentDetails({ id }: { id: string }) {
             <Badge label={label(item.status)} />
             <span>{item.service_name}</span>
           </div>
+          {item.outage_id && (
+            <Link className="text-link" href={'/outages#outage-' + item.outage_id}>
+              Outage #{item.outage_id}
+            </Link>
+          )}
           <p className="mono">Incident {item.id}</p>
           <p>
             First detected: {timestamp(item.first_seen)}
