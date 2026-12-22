@@ -75,21 +75,18 @@ curl --fail http://127.0.0.1:8080/api/changes \
 Author and description pass through app.redaction before storage.
 Do not send secrets in versions, URLs or identifiers. GET /api/changes
 returns items newest first, total, page and page_size (default 25,
-maximum 100). Changes appear in read APIs without a bearer token.
+maximum 100). A viewer session suffices for reads.
 
 ## Direct service dependencies
 
 From backend, run
 `.venv/bin/python -m app.services_cli set order-service --depends-on payment-service user-service`.
-Use an empty `--depends-on` to clear the list. Alternatively enable
-local incident management in development and send the replacement list
-from loopback using the management token.
+Use an empty `--depends-on` to clear the list. Admins can also send
+`PATCH /api/services/order-service` with the [session cookie and CSRF
+header](DEPLOYMENT.md#full-api-access-contract) and this replacement list.
 
-```sh
-curl --fail -X PATCH http://127.0.0.1:8080/api/services/order-service \
-  -H "Authorization: Bearer $INCIDENT_MANAGEMENT_TOKEN" \
-  -H 'Content-Type: application/json' \
-  -d '{"depends_on":["payment-service","user-service"]}'
+```json
+{"depends_on":["payment-service","user-service"]}
 ```
 
 GET /api/services exposes depends_on. Incident list, detail, synchronous

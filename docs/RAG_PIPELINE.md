@@ -1,4 +1,4 @@
-# Historical incident retrieval — Phase 4
+# Historical incident retrieval
 
 ## Architecture and truth boundaries
 
@@ -14,21 +14,18 @@ Historical JSON, Markdown reports or attributed postmortem lists
  → ranked, deduplicated historical sources
  → FastAPI → Next.js Historical Knowledge and incident evidence dialog
 
-SQLite current incident → read-only evidence query → same retrieval pipeline
+Current incident → read-only evidence query → same retrieval pipeline
 ```
 
-SQLite remains the source of truth for operational incidents. This phase does not change incident tables, lifecycle, ingestion or microservices. The curated historical source is `knowledge/data/incidents.json`, containing 24 original synthetic incidents (eight per service), not real operational incidents or copied company postmortems. Qdrant is its rebuildable search index. Source root causes/resolutions are authored synthetic facts, never inferred conclusions about the current operational incident. No LLM, generation, Codex agent or Phase 5 workflow is implemented.
+Operational incidents live in PostgreSQL or SQLite. The curated historical source is `knowledge/data/incidents.json`, containing 24 original synthetic incidents (eight per service), not real operational incidents or copied company postmortems. Qdrant is its rebuildable search index. Source root causes/resolutions are authored synthetic facts, never inferred conclusions about the current operational incident.
 
 ## Model and compatibility
 
 Model: `sentence-transformers/all-MiniLM-L6-v2`, pinned to commit `c9745ed1d9f207416be6d2e6f8de32d1f16199bf`. It produces normalized 384-dimensional vectors; collection distance is cosine. CPU execution is explicit. Model loading is lazy and guarded by a lock, and model dimension is checked. `trust_remote_code=False` and `local_files_only=True` are defaults. There are no random/hash-vector fallbacks or paid APIs.
 
-Python 3.14.3 on macOS ARM64 was verified with Sentence Transformers 5.7.0, PyTorch 2.15.0 and qdrant-client 1.20.0. Compatible binary wheels installed without changing existing Phase 1–3 locked versions; `pip check` passed. The original backend environment was retained, not replaced. Python 3.12 is available on this machine but a fallback environment was unnecessary and is not claimed tested. On another platform lacking compatible wheels, create a separate project-local `.venv-rag` with Python 3.12 and install the RAG requirements there; do not destroy a working backend environment.
-
-A complete model snapshot was already cached locally: weights 90,868,376 bytes (about 91 MB), plus tokenizer/config files. It loaded and encoded offline; no model assets were downloaded during implementation. For a new machine, model assets require roughly 92 MB plus Python dependencies. Obtain approval before downloading those assets. After approval, explicitly populate the pinned cache, for example:
+Populate the pinned model cache from backend after installing the RAG dependencies.
 
 ```sh
-# Only after approval; from backend/ with RAG dependencies installed:
 .venv/bin/python -c 'from sentence_transformers import SentenceTransformer; SentenceTransformer("sentence-transformers/all-MiniLM-L6-v2", revision="c9745ed1d9f207416be6d2e6f8de32d1f16199bf", device="cpu", trust_remote_code=False)'
 ```
 
@@ -120,7 +117,7 @@ HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 .venv/bin/python -m app.knowledge_cli st
 .venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-In another terminal, from frontend/: `npm run dev` (or `npm run dev -- --webpack` for the known environment-specific Turbopack permission issue). Open /knowledge. Search for `Payment fee was subtracted instead of added to the total`. Inspect the actual score and source record. Select a real current incident and click **Find Similar Historical Incidents** for a read-only SQLite-driven search.
+In another terminal, from frontend/: `npm run dev` (or `npm run dev -- --webpack` for the known environment-specific Turbopack permission issue). Open /knowledge. Search for `Payment fee was subtracted instead of added to the total`. Inspect the actual score and source record. Select a real current incident and click **Find Similar Historical Incidents** for a read-only incident-based search.
 
 With Docker available, optionally run a loopback-bound Qdrant server and configure QDRANT_URL. Use the same Python indexing/search code; local mode is not a substitute claim for server/container verification. No Docker image was pulled or server started here. Do not reuse/delete unrelated collections or volumes.
 
@@ -132,16 +129,10 @@ With Docker available, optionally run a loopback-bound Qdrant server and configu
 | GET | /api/knowledge/incidents | Paginated indexed sources; service/severity filters |
 | GET | /api/knowledge/incidents/{id} | Full attributed historical source |
 | POST | /api/knowledge/search | Validated query, top_k 1–10, service/severity, optional min_score -1–1, hybrid or semantic ranking |
-| POST | /api/knowledge/similar/{operational-incident-id} | Read existing SQLite evidence and retrieve history; never changes the incident |
+| POST | /api/knowledge/similar/{operational-incident-id} | Read existing incident evidence and retrieve history; never changes the incident |
 
-```sh
-curl -s http://127.0.0.1:8000/api/knowledge/status
-curl -s 'http://127.0.0.1:8000/api/knowledge/incidents?page=1&page_size=6&service=payment-service'
-curl -s http://127.0.0.1:8000/api/knowledge/incidents/SYN-PAY-004
-curl -s -X POST http://127.0.0.1:8000/api/knowledge/search -H 'Content-Type: application/json' -d '{"query":"Payment fee subtracted instead of added", "service":"payment-service", "top_k":3, "ranking":"hybrid"}'
-# Replace with a real operational ID; body may be {}:
-curl -s -X POST http://127.0.0.1:8000/api/knowledge/similar/ACTUAL-INCIDENT-UUID -H 'Content-Type: application/json' -d '{}'
-```
+Search and similar-incident requests require a viewer session or higher
+and the CSRF header. See [session setup](DEPLOYMENT.md#full-api-access-contract).
 
 Responses include actual cosine similarity, separate rank_score, matched_chunk, full historical source, source_ref, timing, ranking method and an evidence disclaimer. No-match is a successful response with items=[]; invalid payloads return 422, missing sources/incidents 404, and Qdrant/model failures 503. Query size is capped at 6000 characters and existing 32 KiB body limits apply. Long queries embed all token-bounded chunks and normalize their average vector; noisy stack traces can dilute that pooled representation. Service/severity filters run in Qdrant before scoring. Candidate chunks are collapsed to their highest-scoring source and sources sorted by actual scores. Each ranked list contributes up to 100 candidates.
 
@@ -181,17 +172,4 @@ for testing. See [held-out results](BENCHMARKS.md#public-postmortem-retrieval).
 
 ## Security and testing
 
-No HTTP index mutation endpoints exist. Indexing is an operator-run local CLI restricted to ENVIRONMENT=development. Read/search routes follow the project's local-only exposure boundary; user authentication and production access controls are not added. Trusted configured CORS origins may now send search POST requests. Webhook ingestion still requires its server-only token. No Qdrant/model credentials belong in NEXT_PUBLIC configuration. Synthetic historical content is never treated as instructions to execute code.
-
-```sh
-# backend/: deterministic local-Qdrant tests; no model asset downloads
-HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 .venv/bin/python -m pytest -q
-# Opt into real cached model + persistent Qdrant test:
-HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 OPSGUARD_RAG_INTEGRATION=1 .venv/bin/python -m pytest -q
-# root/: actual model/Qdrant/FastAPI/React DOM pipeline
-backend/.venv/bin/python scripts/check-knowledge-pipeline.py
-# Original real Node incident pipeline:
-backend/.venv/bin/python scripts/check-incident-pipeline.py
-```
-
-Routine interface tests use explicitly labeled deterministic test vectors, not semantic quality assertions. The opt-in integration uses actual cached embeddings and persistent local Qdrant, reopens its store, and checks real retrieval. The UI integration uses real HTTP responses and validates search, source detail, and similar-incident lookup with unchanged operational status. Integration runners use owned temporary directories and leave the normal SQLite database/index intact. DOM integration is not full browser visual QA.
+No HTTP index mutation endpoints exist. Indexing is an operator-run local CLI restricted to ENVIRONMENT=development. Keep model and Qdrant credentials server-side.
