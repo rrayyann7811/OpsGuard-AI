@@ -12,7 +12,7 @@ from app.incidents import signature
 from app.database import Base, build_engine
 from app.models import Incident, Alert, Outage, Service
 from app.observations import load, detect, request_windows
-from app.slo import Targets, signals, paging, reconcile
+from app.slo import Targets, signals, paging, reconcile, emit
 
 config = Settings(
     _env_file=None,
@@ -36,9 +36,10 @@ def stamp(value):
     return utc(t.timestamp()) if t.tzinfo else t
 
 
-def replay(events, metrics, rank):
+def replay(events, metrics, rank, observe=None):
     rows = defaultdict(list)
     pages = []
+    changes = []
     for row, t in request_windows(events, metrics):
         service = row["service_name"]
         row["timestamp"] = utc(t)
@@ -50,16 +51,26 @@ def replay(events, metrics, rank):
             for key, rates in signals(windows, targets, at, config):
                 if key in active:
                     if not paging(rates, 0.8):
-                        active.pop(key).resolved = at
+                        changes.append((at, active.pop(key), "resolve", rates))
+                    elif rates != active[key].rates:
+                        changes.append((at, active[key], "update", rates))
+                        active[key].rates = rates
                 elif paging(rates):
                     pages.append(
                         Alert(started=at, service=service, objective=key, rates=rates)
                     )
                     active[key] = pages[-1]
+                    changes.append((at, pages[-1], "open", rates))
     engine = build_engine("sqlite:///:memory:")
     Base.metadata.create_all(engine)
     with Session(engine) as db:
-        db.add_all(pages)
+        for at, page, action, rates in sorted(changes, key=lambda item: item[0]):
+            if action == "open":
+                db.add(page)
+            if action == "resolve":
+                page.resolved = at
+            page.rates = rates
+            emit(db, page, action, at)
         for s, deps in graph.items():
             db.add(Service(name=s, display_name=s, depends_on=deps))
         incidents = {}
@@ -107,6 +118,8 @@ def replay(events, metrics, rank):
                     lambda *_: {"services": [{"service_name": rank}]} if rank else None,
                 )
                 db.flush()
+        if observe:
+            observe(db)
         groups = list(db.scalars(select(Outage).order_by(Outage.started)))
         return (
             sorted(a.started for a in pages),

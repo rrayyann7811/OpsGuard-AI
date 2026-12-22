@@ -9,3 +9,6 @@ drain3==0.9.11
 alembic>=1.16,<2
 psycopg[binary]>=3.2,<4
 argon2-cffi==25.1.0
+
+cryptography==51.0.1
+opentelemetry-proto==1.45.2

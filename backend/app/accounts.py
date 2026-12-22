@@ -26,6 +26,9 @@ POLICY = {
 POST incidents/events/batch
 POST metrics
 POST changes
+POST integrations/alertmanager
+POST integrations/sentry
+POST /v1/logs
 POST integrations/github""",
     "viewer": """GET auth/me
 POST auth/logout
@@ -61,6 +64,10 @@ POST investigations/{id}/cancel""",
     "admin": """POST investigations/runtime/acknowledge-stop
 PATCH services/{name}
 PUT slos/{name}
+GET admin/notifications
+POST admin/channels
+PATCH admin/channels/{id}
+POST admin/channels/{id}/test
 GET admin/audit
 GET admin/users
 POST admin/users
@@ -69,7 +76,7 @@ GET admin/settings
 PATCH admin/settings""",
 }
 ACCESS = {
-    (method, "/api/" + path): role
+    (method, path if path.startswith("/") else "/api/" + path): role
     for role, entries in POLICY.items()
     for method, path in (line.split() for line in entries.splitlines())
 }

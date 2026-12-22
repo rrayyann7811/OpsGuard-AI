@@ -203,3 +203,30 @@ class Notification(Base):
     action: Mapped[str]
     payload: Mapped[dict] = mapped_column(JSON)
     sent_at: Mapped[datetime | None]
+    routed_at: Mapped[datetime | None] = mapped_column(index=True)
+
+
+class Channel(Base):
+    __tablename__ = "notification_channels"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str]
+    kind: Mapped[str]
+    enabled: Mapped[bool]
+    credentials: Mapped[str] = mapped_column(Text)
+    retry_at: Mapped[datetime | None]
+    rules: Mapped[list] = mapped_column(JSON)
+    created: Mapped[datetime] = mapped_column(default=now)
+
+
+class Delivery(Base):
+    __tablename__ = "notification_deliveries"
+    notification_id: Mapped[int] = mapped_column(ForeignKey("notifications_outbox.id"), primary_key=True)
+    channel_id: Mapped[int] = mapped_column(ForeignKey("notification_channels.id"), primary_key=True)
+    status: Mapped[str] = mapped_column(default="pending")
+    attempts: Mapped[int] = mapped_column(default=0)
+    next_at: Mapped[datetime]
+    sent_at: Mapped[datetime | None]
+    error: Mapped[str | None]
+    __table_args__ = (Index("ix_delivery_due", "status", "next_at"),)
+
+Index("ix_outbox_entity", Notification.kind, Notification.entity_id, Notification.id)

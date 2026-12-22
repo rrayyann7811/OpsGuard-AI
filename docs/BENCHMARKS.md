@@ -1719,3 +1719,36 @@ an outage on test, giving 10/28.
 The separate feasibility replay (`bash benchmarks/feasibility/run.sh --skip-load`)
 retained 0.9930 grouping accuracy before and after, with 118 predicted
 groups from 3,573 events.
+
+## Notification fan-out on test_b (batch-5000)
+
+Replay the same compressed burn windows, label-free detector, frozen
+predictions and gated outages as above. Each recording gets an empty
+SQLite database with one Slack, Teams and PagerDuty channel. The replay
+emits alert and outage transitions into `notifications_outbox` and runs
+the delivery router with the default 15-minute update limit. No requests
+leave the replay. Counts are routed deliveries, not acknowledgements
+from real vendors. No synthetic resolution is appended at recording end.
+
+| Routed metric | 80 faults, total | Per fault | 20 baselines, total | Per baseline |
+|---|---:|---:|---:|---:|
+| PagerDuty pages (distinct opens) | 268 | 3.35 | 10 | 0.50 |
+| PagerDuty update triggers | 198 | 2.475 | 4 | 0.20 |
+| PagerDuty resolves | 182 | 2.275 | 7 | 0.35 |
+| Slack messages | 660 | 8.25 | 21 | 1.05 |
+| Teams messages | 660 | 8.25 | 21 | 1.05 |
+| Both chat channels together | 1,320 | 16.50 | 42 | 2.10 |
+
+All 80 faults and five of 20 baselines paged. Each chat channel received
+272 opens, 202 updates and 186 resolves on faults, and 10 opens, four
+updates and seven resolves on baselines. An alert and its encompassing
+outage have distinct IDs. Updates reuse the opening PagerDuty key, so
+they count as trigger requests but do not add distinct pages. Actual
+human paging depends on downstream policy. Synthetic load and short
+recordings limit extrapolation to production.
+
+Use the rank output from the SLO replay above and run
+`TZ=UTC PYTHONPATH=backend:. backend/.venv/bin/python scripts/notify_replay.py /tmp/slo-ranks.jsonl`.
+The feasibility replay (`bash benchmarks/feasibility/run.sh --skip-load`)
+accepted 3,573/3,573 events with 118 groups and 0.9930 grouping accuracy
+both before and after the ingestion changes.

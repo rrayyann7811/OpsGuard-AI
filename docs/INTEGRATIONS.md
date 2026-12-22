@@ -137,3 +137,202 @@ first-ranked service. An operator still needs to verify causality.
 When the ranker predicts network, hardware or capacity with category
 confidence of at least 0.60, the label is capped at possible regardless
 of score. The order stays the same and the rollback note is suppressed.
+
+## Notifications and inbound alerts
+
+Use the full backend with the migration at revision 0007. The hosted
+read-only application and public demo do not deliver or receive alerts.
+Use HTTPS at the edge. Restrict inbound routes to the intended senders.
+Keep the administration dashboard private. The Compose proxy forwards
+both `/api/*` and `/v1/logs` to the backend.
+
+### Configure the worker
+
+1. Set `PUBLIC_URL` to the browser-facing OpsGuard origin, for example
+   `https://ops.example.org`. Set up [service targets and dependencies](SLOS.md).
+2. Generate a Fernet key in a private shell using
+   `backend/.venv/bin/python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())'`.
+   Put it in the backend secret store as `NOTIFY_SECRET_KEY`. Never commit
+   it. Back it up separately from the database. One key encrypts the
+   endpoint URLs, PagerDuty routing keys and signing secrets. Losing it
+   prevents recovery. Replacing it requires re-encryption of stored
+   credentials first. Missing or invalid keys prevent channel creation.
+   With any channels present the backend checks decryption at startup,
+   including disabled channels.
+3. Restart the backend. Sign in as admin and open **Admin → Notification
+   channels → Add channel**. Give the channel a non-sensitive name.
+   Choose its type, enter credentials, review the rules and save.
+   Expand the channel to **Send test**. This queues real requests to the
+   saved destination. PagerDuty tests trigger a real event followed by
+   a resolve. Use a sandbox integration first.
+4. Review **Delivery history** for the latest 100 results. API clients
+   use the admin session and CSRF header for `POST /api/admin/channels`,
+   `PATCH /api/admin/channels/{id}` and `POST /api/admin/channels/{id}/test`.
+   Admin-only `GET /api/admin/notifications` returns channels with final
+   four-character credential hints and sanitized delivery errors. Omit
+   credential fields on edits to retain them. Creation, edits and tests
+   are audited. Disable a channel to pause pending work and stop new
+   episodes from routing to it. Re-enabling resumes pending work.
+   Finish open episodes before changing a destination or routing key.
+   Pending sends use the current saved credentials.
+
+### Receivers
+
+* **Slack** — [Enable incoming webhooks](https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks/)
+  on a Slack app, authorize it for the target channel and save its
+  incoming webhook URL in `endpoint` with kind `slack`. Messages use
+  Block Kit with a fallback text field.
+* **Microsoft Teams** — create a Teams Workflows flow using
+  [When a Teams webhook request is received](https://learn.microsoft.com/en-us/connectors/teams/).
+  Choose the trigger authentication mode that accepts a URL-only POST
+  if your tenant permits it. Post the received Adaptive Card to the
+  chosen chat or channel. Save the complete generated URL, including
+  query parameters, as `endpoint` with kind `teams`. Protect the URL as
+  a bearer secret. Assign a backup owner to the workflow. Legacy Office
+  365 connector URLs and tenant OAuth flows are unsupported.
+* **PagerDuty** — add an [Events API v2](https://docs.pagerduty.com/developer/send-alert-event)
+  integration to the target service. Choose `pagerduty` and enter the
+  routing key as `secret`. OpsGuard posts to
+  `https://events.pagerduty.com/v2/enqueue`. Opens and updates use
+  `trigger`, closes use `resolve`. The same typed ID (`alert:42` or
+  `outage:42`) is the dedup_key throughout. The prefix prevents a collision
+  between equal numeric IDs in separate tables.
+* **Generic webhook** — use kind `webhook`, an `endpoint` URL and an
+  independent high-entropy `secret` shared with the receiver. For example,
+  generate 32 random bytes encoded as hex. Use that literal string as
+  the signing key. The JSON body includes id, kind, entity_id, action,
+  payload and url. The signature covers the ASCII Unix timestamp followed
+  immediately by the exact raw body bytes. Verify before parsing JSON.
+
+```python
+import hmac
+import time
+
+def valid(headers, body, secret):
+    stamp = headers.get("X-OpsGuard-Timestamp", "")
+    if not stamp.isascii() or not stamp.isdecimal() or len(stamp) > 12:
+        return False
+    if abs(time.time() - int(stamp)) > 300:
+        return False
+    mac = hmac.digest(secret.encode(), stamp.encode("ascii") + body, "sha256")
+    expected = "sha256=" + mac.hex()
+    return hmac.compare_digest(
+        headers.get("X-OpsGuard-Signature", "").encode(), expected.encode()
+    )
+```
+
+After verification, atomically deduplicate by the signed body id, which
+also appears as the `Idempotency-Key` header. Return 2xx for already
+processed IDs. A timestamp limits replay age but cannot prevent repeated
+requests within the five-minute window. Keep clocks synchronized.
+
+### Routing, retries and network boundaries
+
+Rules on one channel are alternatives. Within one rule, all nonempty
+filters must match the same member. Empty filters match everything.
+An empty rule list disables new matches. For example, a signed webhook
+can use this rule list to receive order availability alerts and any
+outage involving payment.
+
+```json
+[
+  {"kinds":["alert"],"objectives":["availability"],"services":["order-service"]},
+  {"kinds":["outage"],"services":["payment-service"]}
+]
+```
+
+Slack, Teams and generic webhooks default to all events. PagerDuty
+defaults to outages and availability alerts. Recipients are selected
+when routing an open. Later rule edits do not detach the corresponding
+updates or resolve. Outbox history preceding channel setup is excluded.
+An independent delivery row per notification and channel records attempts,
+retry time, last error and terminal status. The single backend writer
+routes and drains these rows every two seconds. Never run another worker
+against that database.
+
+Open and resolve bypass throttling. Updates are limited per entity and
+channel by `NOTIFY_UPDATE_MINUTES` (15, zero disables suppression).
+A pending trigger holds subsequent work for that entity and channel.
+Failures use exponential backoff with jitter capped at 900 seconds.
+HTTP 429 also pauses that channel for Retry-After (seconds or HTTP date).
+After `NOTIFY_MAX_ATTEMPTS` (12 by default) a delivery becomes `dead`.
+Inspect the receiver and credentials before any manual remediation.
+Successful rows are never retried. A crash between receiver acceptance
+and database commit can still repeat a request. The same idempotency
+key accompanies retries. Chat systems that ignore the header may
+display duplicates.
+
+In production only HTTPS is accepted. OpsGuard resolves each receiver,
+checks all returned addresses, connects to a checked numeric address,
+verifies the socket peer and uses the original hostname for TLS.
+No redirects or ambient proxies are used. DNS has a three-second limit,
+socket operations have four-second timeouts and response handling has
+a six-second watchdog. Response bodies are discarded unread. Nonpublic
+addresses are blocked by default. For an intentional internal receiver set
+`NOTIFY_ALLOW_CIDRS='["10.20.30.40/32"]'` on the backend. Scope this
+exception narrowly. Link-local and known metadata addresses stay blocked.
+Also restrict egress at the network layer.
+
+### Inbound adapters
+
+Register services first unless automatic registration is explicitly
+enabled (the default). All three POST routes accept at most 1 MiB per request and
+1,000 mapped events. They use the existing v2 redaction and ingest queue.
+A full queue returns 429. Wait for a successful response before considering
+the batch committed. Use uncompressed requests. Bearer credentials belong
+in the Authorization header, never the URL.
+
+**Prometheus Alertmanager.** Configure a [webhook receiver](https://prometheus.io/docs/alerting/latest/configuration/)
+and reference it from the Alertmanager routing tree. Mount the backend's
+`INCIDENT_WEBHOOK_TOKEN` as a protected file in Alertmanager.
+
+```yaml
+receivers:
+  - name: opsguard
+    webhook_configs:
+      - url: https://ops.example.org/api/integrations/alertmanager
+        send_resolved: true
+        http_config:
+          authorization:
+            type: Bearer
+            credentials_file: /run/secrets/opsguard
+```
+
+Use version 4 payloads with fingerprint, startsAt, status, labels.alertname
+and annotations.summary. Service comes from the label named by
+`ALERTMANAGER_SERVICE_LABEL` (default `service`), falling back to `job`.
+The fingerprint and status are deduplicated within a service and start
+time, allowing genuine recurrences. Keep startsAt consistent on recovery.
+A matching recovery appends timeline evidence without resolving the
+incident. Recoveries without retained firing evidence are ignored.
+Deduplication and correlation rely on retained event history.
+
+**Sentry.** Create a [Sentry integration platform webhook](https://docs.sentry.io/integrations/integration-platform/webhooks/)
+at `https://ops.example.org/api/integrations/sentry`, enable issue or alert
+subscriptions and set the backend's `SENTRY_CLIENT_SECRET` to the integration
+client secret. Preserve the exact POST bytes and `Sentry-Hook-Signature`
+header. Requests are authenticated by raw-body HMAC-SHA256 before decoding.
+Map project slugs or numeric project IDs with
+`SENTRY_PROJECT_SERVICES='{"checkout":"order-service","478":"order-service"}'`.
+Otherwise the project identifier is the service name. Issue metadata and
+event exceptions supply the error type, message and available stack frames.
+
+**OpenTelemetry.** Configure an [OTLP/HTTP](https://opentelemetry.io/docs/specs/otlp/)
+log exporter targeting `https://ops.example.org/v1/logs`. Use protobuf
+(`application/x-protobuf`) or OTLP JSON (`application/json`). For a Collector
+exporter that supports these settings, use the following configuration
+and add `otlphttp/opsguard` to the logs pipeline.
+
+```yaml
+exporters:
+  otlphttp/opsguard:
+    logs_endpoint: https://ops.example.org/v1/logs
+    compression: none
+    headers:
+      Authorization: "Bearer ${env:INCIDENT_WEBHOOK_TOKEN}"
+```
+
+Set resource attribute `service.name`. Numeric severity 17 (ERROR) and
+above maps to incidents. Supply `exception.type`, `exception.message` and
+`exception.stacktrace` as string attributes. The log body supplies a
+fallback message. Trace and span IDs are stored as hex attributes.

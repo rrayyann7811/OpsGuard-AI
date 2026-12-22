@@ -237,9 +237,11 @@ def test_all_routes_have_explicit_policy():
             "changes",
             "incidents/events",
             "incidents/events/batch",
+            "integrations/alertmanager",
+            "integrations/sentry",
             "integrations/github",
         ]
-    }
+    } | {("POST", "/v1/logs")}
 
 
 @pytest.mark.parametrize("role", [None, *accounts.ROLES])

@@ -2,7 +2,7 @@ import logging
 import asyncio
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, Depends, Response
-from app import accounts, slo
+from app import accounts, slo, inbound, notify
 from fastapi.exceptions import RequestValidationError
 from app.database import initialize_database, seed_services
 from app.grouping import Grouping
@@ -51,6 +51,7 @@ async def lifespan(app):
 async def owned_lifespan(app):
     initialize_database(engine)
     factory = sessionmaker(bind=engine)
+    notify.validate(factory, settings)
     seed_services(factory, settings)
     cleanup_history(factory, settings)
     request_metrics.cleanup(factory, settings.metrics_retention_days)
@@ -67,6 +68,7 @@ async def owned_lifespan(app):
     app.state.factory = factory
     app.state.ingest = IngestQueue(settings, lambda batch: write_batch(factory, grouping, settings, batch))
     stop = asyncio.Event()
+    deliveries = asyncio.create_task(notify.worker(stop, factory, settings))
     budgets = asyncio.create_task(periodic(stop, 30, slo.evaluate, factory, settings))
     history = asyncio.create_task(periodic(stop, 86400, cleanup_history, factory, settings))
     retention = asyncio.create_task(periodic(stop, 3600, request_metrics.cleanup, factory, settings.metrics_retention_days))
@@ -75,7 +77,7 @@ async def owned_lifespan(app):
         yield
     finally:
         stop.set()
-        await asyncio.gather(retention, history, budgets)
+        await asyncio.gather(retention, history, budgets, deliveries)
         await app.state.ingest.close()
         await app.state.investigations.stop()
         try:
@@ -94,6 +96,8 @@ def access(request: Request, response: Response):
 app = FastAPI(dependencies=[Depends(access)], docs_url=None, redoc_url=None, openapi_url=None, title=settings.app_name, version="0.1.0", description="Persistent incident monitoring, historical retrieval and read-only investigation orchestration.", lifespan=lifespan)
 app.include_router(accounts.router)
 app.include_router(slo.router)
+app.include_router(inbound.router)
+app.include_router(notify.router)
 app.include_router(router)
 app.include_router(request_metrics.router)
 app.include_router(changes_router)
