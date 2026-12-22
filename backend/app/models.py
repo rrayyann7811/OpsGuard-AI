@@ -125,8 +125,14 @@ class User(Base):
     password_hash: Mapped[str] = mapped_column(Text)
     role: Mapped[str] = mapped_column(String(16))
     enabled: Mapped[bool] = mapped_column(default=True)
-    failures: Mapped[int] = mapped_column(default=0)
-    locked_until: Mapped[datetime | None]
+
+
+class LoginLimit(Base):
+    __tablename__ = "login_limits"
+    key: Mapped[str] = mapped_column(String(140), primary_key=True)
+    count: Mapped[int]
+    expires: Mapped[datetime] = mapped_column(index=True)
+    retry_at: Mapped[datetime]
 
 
 class LoginSession(Base):

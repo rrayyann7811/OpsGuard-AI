@@ -44,6 +44,17 @@ omit the proxy profile, preserve Host and forward /api/* to 127.0.0.1:8000
 and everything else to 127.0.0.1:3000 on the same origin. Keep these
 loopback ports private. Production session cookies require HTTPS.
 
+Caddy must receive client connections directly. It replaces incoming
+X-Forwarded-For with the peer address. Uvicorn trusts proxy headers only
+from Caddy at 172.29.231.2. Compose reserves that address outside the
+dynamic pool, including when the profile is off. On upgrade use
+`docker compose --profile proxy --profile demo down` without -v before
+starting again to recreate the network. If 172.29.231.0/24 overlaps your
+network, adjust the subnet, dynamic range and proxy_ip anchor together.
+For another proxy use a dedicated fixed proxy IP and set FORWARDED_ALLOW_IPS
+to that address alone. Strip incoming forwarding headers at the edge.
+Without that configuration clients behind another proxy share its IP quota.
+
 Run the create command interactively with your own email address.
 It prompts twice for a 12–256 character password. There is no public
 registration. For a native install run from backend/ with the same database
@@ -52,6 +63,19 @@ configuration as the server and the virtual environment activated.
 ```sh
 python -m app.users_cli create owner@example.org --role admin
 ```
+
+For recovery, run these commands from deploy/ as needed.
+
+```sh
+docker compose exec backend python -m app.users_cli unlock owner@example.org
+docker compose exec backend python -m app.users_cli reset-password owner@example.org
+```
+
+Unlock clears the account counter and all its IP-specific delays while
+preserving active sessions. Password reset prompts twice, clears the same
+limits and revokes all sessions for that account. Neither operation changes
+roles, reactivates a disabled user or clears the shared source IP quota.
+Both write audit entries in the same transaction.
 
 Visit https://ops.example.org/login. Admins can create users, change roles,
 disable access, edit service monitors, override event/change retention and
@@ -72,7 +96,8 @@ AUTH_REQUIRED defaults to true and is fixed on in Compose. All reads,
 including /api/health, require login. Interactive OpenAPI routes are
 disabled. Only use AUTH_REQUIRED=false for isolated native development
 or disposable benchmarks. This exposes reads and retains the older
-loopback token checks for development actions. The Render app is separate.
+loopback token checks for development actions. Production logs a startup
+warning if authentication is disabled. The Render app is separate.
 
 | Minimum role | Operations |
 | --- | --- |
@@ -83,10 +108,17 @@ loopback token checks for development actions. The Render app is separate.
 POST /api/auth/login accepts JSON email and password and requires the
 X-CSRF-Token header with value `login`. This forces browser preflight
 for cross-origin requests. Production disallows cross-origin access.
-Passwords use Argon2id. Five consecutive failures lock an account for
-15 minutes. The single API process accepts 30 login attempts per rolling
-minute across all accounts. Restarting clears this rate window. Account
-locks persist. Login returns email, role and csrf, also available via
+Passwords use Argon2id. Each IP gets 30 attempts and each normalized
+email gets 60 attempts per fixed 60-second window starting at first use.
+A failed password check delays only that email and IP combination for
+1, 2, 4, 8, 16, 32 and then 60 seconds. A successful login from that IP
+or 15 minutes without a failure resets its delay. Rejected requests
+return HTTP 429 with Retry-After in seconds and do not extend the delay.
+Counters persist across restarts. Shared networks share the IP quota and
+distributed traffic can reach the account quota. The daily cleanup removes
+expired entries.
+
+Login returns email, role and csrf, also available via
 GET /api/auth/me. Keep csrf in memory and send it in X-CSRF-Token on all
 session POST and PATCH requests, including POST /api/auth/logout.
 The HttpOnly, SameSite=Lax cookie expires after eight hours and is Secure

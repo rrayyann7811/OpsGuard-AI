@@ -13,6 +13,7 @@ it('gates the workspace, loads viewer health and drops the session on expiry', a
   const requests = vi
     .fn()
     .mockResolvedValueOnce({ ok: false, status: 401 })
+    .mockResolvedValueOnce({ ok: false, status: 429, headers: new Headers({ 'Retry-After': '8' }) })
     .mockResolvedValueOnce({ ok: true, json: async () => account })
     .mockResolvedValueOnce({ ok: true, json: async () => account })
     .mockResolvedValue({
@@ -38,6 +39,12 @@ it('gates the workspace, loads viewer health and drops the session on expiry', a
     );
     expect(host.textContent).toContain('Sign in');
     expect(host.textContent).not.toContain('Ingest queue');
+    await act(async () => {
+      host
+        .querySelector('form')!
+        .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    expect(host.textContent).toContain('Retry in 8 seconds');
     await act(async () => {
       host
         .querySelector('form')!

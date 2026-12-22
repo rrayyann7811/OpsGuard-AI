@@ -16,7 +16,6 @@ LOGIN = {"X-CSRF-Token": "login"}
 def secure(api):
     client, factory, settings = api
     settings.auth_required = True
-    accounts.attempts.clear()
     with factory.begin() as db:
         accounts.create_user(
             db,
@@ -26,7 +25,6 @@ def secure(api):
             "cli:test",
         )
     yield api
-    accounts.attempts.clear()
 
 
 def login(client, email="admin@example.org", password=PASSWORD):
@@ -79,18 +77,143 @@ def test_login_logout_expiry_and_flags(secure, monkeypatch):
     assert client.get("/api/health").status_code == 401
 
 
-def test_lockout_and_rate_limit(secure):
-    client, factory, _ = secure
-    for _ in range(5):
+def test_backoff_is_per_pair_and_expires(secure, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    client, _, _ = secure
+    clock = now()
+    monkeypatch.setattr(accounts, "now", lambda: clock)
+    for delay in [1, 2, 4, 8, 16, 32, 60, 60]:
         assert login(client, password="wrong").status_code == 401
-    assert login(client).status_code == 401
-    with factory.begin() as db:
-        u = db.get(User, "admin@example.org")
-        assert u.locked_until > now()
-        u.locked_until = now() - timedelta(seconds=1)
-    signin(client)
-    accounts.attempts.extend([accounts.monotonic()] * 30)
+        limited = login(client, email="ADMIN@example.org")
+        assert limited.status_code == 429
+        assert int(limited.headers["Retry-After"]) == delay
+        clock += timedelta(seconds=delay)
+    assert login(client, password="wrong").status_code == 401
+    assert login(client, "another@example.org", "wrong").status_code == 401
+    other = TestClient(app, client=("192.0.2.2", 443))
+    signin(other)
     assert login(client).status_code == 429
+    clock += timedelta(minutes=16)
+    signin(client)
+    assert login(client, password="wrong").status_code == 401
+    assert login(client).headers["Retry-After"] == "1"
+    clock += timedelta(seconds=1)
+    signin(client)
+    assert login(client, password="wrong").status_code == 401
+    assert login(client).headers["Retry-After"] == "1"
+
+
+def test_ip_and_account_windows(secure, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    client, _, _ = secure
+    clock = now()
+    monkeypatch.setattr(accounts, "now", lambda: clock)
+    monkeypatch.setattr(accounts, "IP_LIMIT", 2)
+    monkeypatch.setattr(accounts, "ACCOUNT_LIMIT", 3)
+    signin(client)
+    assert login(client, "other@example.org").status_code == 401
+    assert login(client).status_code == 429
+    other = TestClient(app, client=("192.0.2.2", 443))
+    signin(other)
+    signin(other)
+    third = TestClient(app, client=("192.0.2.3", 443))
+    assert login(third, "ADMIN@example.org").status_code == 429
+    assert login(third, "other@example.org").status_code == 401
+    clock += timedelta(minutes=1)
+    signin(third)
+    signin(client)
+
+
+def test_only_caddy_can_supply_client_address(secure, monkeypatch):
+    from fastapi.testclient import TestClient
+    from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
+
+    clock = now()
+    monkeypatch.setattr(accounts, "now", lambda: clock)
+    proxy = "172.29.231.2"
+    wrapped = ProxyHeadersMiddleware(app, trusted_hosts=proxy)
+    trusted = TestClient(wrapped, client=(proxy, 1234))
+    trusted.headers["X-Forwarded-For"] = "192.0.2.5"
+    assert login(trusted, password="wrong").status_code == 401
+    trusted.headers["X-Forwarded-For"] = "192.0.2.6"
+    signin(trusted)
+    direct = TestClient(wrapped, client=("192.0.2.5", 4567))
+    direct.headers["X-Forwarded-For"] = "192.0.2.7"
+    assert login(direct).status_code == 429
+
+
+def test_recovery_cli_and_audit(secure, monkeypatch):
+    from app.models import Audit
+    from fastapi.testclient import TestClient
+
+    client, factory, _ = secure
+    monkeypatch.setattr(users_cli, "SessionLocal", factory)
+    monkeypatch.setattr(users_cli, "engine", factory.kw["bind"])
+    monkeypatch.setattr(users_cli.getpass, "getuser", lambda: "operator")
+    clock = now()
+    monkeypatch.setattr(accounts, "now", lambda: clock)
+    other = TestClient(app, client=("192.0.2.2", 443))
+    signin(client)
+    signin(other)
+    for browser in (client, other):
+        assert login(browser, password="bad").status_code == 401
+        assert login(browser).status_code == 429
+    monkeypatch.setattr("sys.argv", ["users_cli", "unlock", "ADMIN@example.org"])
+    with patch("getpass.getpass", side_effect=AssertionError):
+        users_cli.main()
+    for browser in (client, other):
+        assert browser.get("/api/auth/me").is_success
+        signin(browser)
+    new = "a different test password"
+    monkeypatch.setattr(
+        "sys.argv", ["users_cli", "reset-password", "admin@example.org"]
+    )
+    with patch("getpass.getpass", side_effect=[new, "mismatch"]), pytest.raises(
+        SystemExit
+    ):
+        users_cli.main()
+    assert client.get("/api/auth/me").is_success
+    with patch("getpass.getpass", side_effect=[new, new]):
+        users_cli.main()
+    for browser in (client, other):
+        assert browser.get("/api/auth/me").status_code == 401
+    assert login(client).status_code == 401
+    assert login(other, password=new).is_success
+    with factory() as db:
+        rows = db.scalars(
+            select(Audit).where(Audit.actor == "cli:operator").order_by(Audit.id)
+        ).all()
+        assert [(r.action, r.target) for r in rows] == [
+            ("user.unlock", "admin@example.org"),
+            ("user.reset-password", "admin@example.org"),
+        ]
+
+
+@pytest.mark.parametrize(
+    "environment,required,warn",
+    [
+        ("production", False, True),
+        ("production", True, False),
+        ("development", False, False),
+    ],
+)
+def test_production_warning(
+    isolated_database, tmp_path, caplog, environment, required, warn
+):
+    from fastapi.testclient import TestClient
+
+    settings = Settings(
+        environment=environment,
+        auth_required=required,
+        monitor_enabled=False,
+        redaction_salt="test-only",
+        template_state_path=tmp_path / "templates",
+    )
+    with patch("app.main.settings", settings), TestClient(app):
+        pass
+    assert ("AUTH_REQUIRED=false in production" in caplog.text) is warn
 
 
 def test_all_routes_have_explicit_policy():
@@ -259,3 +382,41 @@ def test_feedback_audited_only_after_success(secure, tmp_path, monkeypatch):
         "status.RESOLVED",
     ]
     assert all(r["actor"] == "admin@example.org" for r in rows if r["target"] == uid)
+
+
+def test_upgrade_discards_legacy_lock_but_preserves_account_and_session(
+    isolated_database,
+):
+    from pathlib import Path
+    from alembic import command
+    from alembic.config import Config
+    from sqlalchemy import text
+    from sqlalchemy.orm import Session
+    from app.database import initialize_database
+
+    config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
+    config.attributes["engine"] = isolated_database
+    command.upgrade(config, "0003")
+    with isolated_database.begin() as conn:
+        conn.execute(
+            text(
+                """INSERT INTO users(email,password_hash,role,enabled,failures,locked_until)
+            VALUES ('owner@example.org','existing-hash','admin',true,5,:until)"""
+            ).bindparams(until=now() + timedelta(minutes=10)),
+        )
+        conn.execute(
+            text("""INSERT INTO login_sessions(digest,email,expires)
+            VALUES ('existing-session','owner@example.org',:until)""").bindparams(
+                until=now() + timedelta(hours=1)
+            ),
+        )
+    initialize_database(isolated_database)
+    with Session(isolated_database) as db:
+        owner = db.get(User, "owner@example.org")
+        assert (
+            owner.enabled
+            and owner.role == "admin"
+            and owner.password_hash == "existing-hash"
+        )
+        assert db.get(LoginSession, "existing-session").email == owner.email
+        assert db.scalar(select(accounts.LoginLimit)) is None

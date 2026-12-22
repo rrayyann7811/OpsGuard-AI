@@ -2,10 +2,9 @@
 
 import hashlib
 import secrets
-from collections import deque
 from datetime import timedelta, timezone
+from math import ceil
 from threading import Lock
-from time import monotonic
 from typing import Literal
 
 from argon2 import PasswordHasher, Type
@@ -16,7 +15,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.database import get_db, lock_write
-from app.models import User, LoginSession, Audit, RetentionPolicy, now
+from app.models import User, LoginSession, LoginLimit, Audit, RetentionPolicy, now
 
 router = APIRouter(prefix="/api")
 Role = Literal["viewer", "responder", "admin"]
@@ -74,8 +73,8 @@ ACCESS = {
 hasher = PasswordHasher(type=Type.ID)
 DUMMY = hasher.hash(secrets.token_urlsafe())
 TTL = 8 * 3600
-attempts = deque()
-guard = Lock()
+IP_LIMIT = 30
+ACCOUNT_LIMIT = 60
 verify_lock = Lock()
 
 
@@ -180,55 +179,66 @@ def create_user(db, body, actor):
     audit(db, actor, "user.create." + body.role, body.email)
 
 
-@router.post("/auth/login")
-def login(
-    body: Credentials,
-    request: Request,
-    response: Response,
-    db: Session = Depends(get_db),
-):
-    # Single writer process, bounded memory even for random email addresses.
-    with guard:
-        t = monotonic()
-        while attempts and attempts[0] <= t - 60:
-            attempts.popleft()
-        if len(attempts) >= 30:
-            raise HTTPException(429, "Try again later", headers={"Retry-After": "60"})
-        attempts.append(t)
-    # Bound Argon2 memory without holding the ingest lock or a pooled
-    # connection while hashing. Recheck account state under the write lock.
-    with verify_lock:
-        expected = db.scalar(select(User.password_hash).where(User.email == body.email))
-        db.rollback()
-        try:
-            valid = hasher.verify(expected or DUMMY, body.password.get_secret_value())
-        except VerifyMismatchError:
-            valid = False
-    lock_write(db)
-    user = db.get(User, body.email)
+def clear_delays(db, email):
+    account = digest(email)
+    db.execute(
+        delete(LoginLimit).where(LoginLimit.key.startswith("account:" + account + ":"))
+    )
+
+
+def check_limit(db, key, at, maximum=None):
+    row = db.get(LoginLimit, key)
+    if row is None or row.expires <= at:
+        return LoginLimit(
+            key=key, count=0, expires=at + timedelta(minutes=1), retry_at=at
+        )
+    if (maximum is not None and row.count >= maximum) or row.retry_at > at:
+        until = row.expires if maximum is not None else row.retry_at
+        raise HTTPException(
+            429,
+            "Try again later",
+            headers={"Retry-After": str(ceil((until - at).total_seconds()))},
+        )
+    return row
+
+
+def verify_login(db, body, address, previous):
+    # Uvicorn resolves the client from the trusted proxy. Never parse request
+    # headers here. Use identical limits and verification work for unknown emails.
+    ip = digest(address)
+    account = "account:" + digest(body.email) + ":"
     at = now()
-    if (
-        not user
-        or not user.enabled
-        or user.password_hash != expected
-        or (user.locked_until and user.locked_until > at)
-    ):
-        raise HTTPException(401, "Invalid credentials")
-    if not valid:
-        user.failures += 1
-        if user.failures >= 5:
-            user.failures = 0
-            user.locked_until = at + timedelta(minutes=15)
+    check_limit(db, "ip:" + ip, at, IP_LIMIT)
+    check_limit(db, account + "all", at, ACCOUNT_LIMIT)
+    pair_key = account + ip
+    check_limit(db, pair_key, at)
+    expected = db.scalar(select(User.password_hash).where(User.email == body.email))
+    # Return the connection before Argon2. Re-read counters after verification
+    # so CLI recovery and password resets are visible in this transaction.
+    db.rollback()
+    try:
+        valid = hasher.verify(expected or DUMMY, body.password.get_secret_value())
+    except VerifyMismatchError:
+        valid = False
+    lock_write(db)
+    at = now()
+    for key, maximum in (("ip:" + ip, IP_LIMIT), (account + "all", ACCOUNT_LIMIT)):
+        counter = check_limit(db, key, at, maximum)
+        counter.count += 1
+        db.merge(counter)
+    pair = check_limit(db, pair_key, at)
+    user = db.get(User, body.email)
+    if not valid or not user or not user.enabled or user.password_hash != expected:
+        pair.count = min(pair.count + 1, 7)
+        pair.retry_at = at + timedelta(seconds=min(60, 2 ** (pair.count - 1)))
+        pair.expires = at + timedelta(minutes=15)
+        db.merge(pair)
         db.commit()
         raise HTTPException(401, "Invalid credentials")
-    user.failures = 0
-    user.locked_until = None
+    if pair.count:
+        db.delete(pair)
     raw = secrets.token_urlsafe(32)
-    db.execute(
-        delete(LoginSession).where(
-            LoginSession.digest == digest(request.cookies.get(request.state.cookie, ""))
-        )
-    )
+    db.execute(delete(LoginSession).where(LoginSession.digest == digest(previous)))
     db.add(
         LoginSession(
             digest=digest(raw), email=user.email, expires=at + timedelta(seconds=TTL)
@@ -236,6 +246,30 @@ def login(
     )
     result = dict(email=user.email, role=user.role, csrf=digest("csrf:" + raw))
     db.commit()
+    return raw, result
+
+
+@router.post("/auth/login")
+def login(
+    body: Credentials,
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+):
+    # Serialize admission through commit in the single writer process. Waiting
+    # requests recheck limits before doing any password work.
+    with verify_lock:
+        try:
+            raw, result = verify_login(
+                db,
+                body,
+                request.client.host,
+                request.cookies.get(request.state.cookie, ""),
+            )
+        finally:
+            # Release the read transaction of a throttled request before
+            # another login can borrow a connection from the pool.
+            db.rollback()
     response.set_cookie(
         request.state.cookie,
         raw,

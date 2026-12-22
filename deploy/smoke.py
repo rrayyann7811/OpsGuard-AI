@@ -47,7 +47,11 @@ def action(name, body, token):
     req = Request(
         origin + "/api/auth/" + name,
         data=json.dumps(body).encode(),
-        headers={"Content-Type": "application/json", "X-CSRF-Token": token},
+        headers={
+            "Content-Type": "application/json",
+            "X-CSRF-Token": token,
+            "X-Forwarded-For": "192.0.2.99",
+        },
     )
     with browser.open(req, timeout=10) as response:
         return json.load(response)

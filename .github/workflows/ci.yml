@@ -84,6 +84,20 @@ jobs:
           printf '%s\n%s\n' "$SMOKE_PASSWORD" "$SMOKE_PASSWORD" | docker compose exec -T backend python -m app.users_cli create smoke@example.org --role viewer
           docker compose --profile proxy cp caddy:/data/caddy/pki/authorities/local/root.crt "$RUNNER_TEMP/root.crt"
           SSL_CERT_FILE="$RUNNER_TEMP/root.crt" python3 smoke.py
+      - name: Verify login used the forwarded peer and ignored the supplied address
+        run: |
+          docker compose exec -T backend python - <<'PYTHON'
+          import os
+          from sqlalchemy import select
+          from app.accounts import digest
+          from app.database import SessionLocal
+          from app.models import LoginLimit
+          with SessionLocal() as session:
+              keys = session.scalars(select(LoginLimit.key).where(LoginLimit.key.startswith("ip:"))).all()
+          assert len(keys) == 1
+          for address in [os.environ["FORWARDED_ALLOW_IPS"], "192.0.2.99"]:
+              assert keys[0] != "ip:" + digest(address)
+          PYTHON
       - if: failure()
         run: docker compose --profile proxy --profile demo logs --tail 100
       - if: always()

@@ -66,7 +66,7 @@ export function SessionGate({ children }: { children: ReactNode }) {
       if (!r.ok) {
         setError(
           r.status === 429
-            ? 'Too many attempts. Try again in a minute.'
+            ? `Too many attempts. Retry in ${r.headers.get('Retry-After') || '60'} seconds.`
             : 'Sign-in failed. Check your credentials or try again later.',
         );
         return;

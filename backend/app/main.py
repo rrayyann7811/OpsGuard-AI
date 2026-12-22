@@ -34,6 +34,11 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(app):
+    if not settings.auth_required and settings.environment.strip().lower() == "production":
+        logger.warning(
+            "AUTH_REQUIRED=false in production exposes operational data without login. "
+            "Set AUTH_REQUIRED=true before accepting traffic."
+        )
     redaction_key(settings)
     if settings.grouping_mode == "template" and engine.dialect.name != "sqlite" and not settings.template_state_path:
         raise RuntimeError("TEMPLATE_STATE_PATH is required for template grouping with a non-SQLite database")
