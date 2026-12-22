@@ -37,20 +37,31 @@ The signature covers the body only. Protect headers and transport too.
 See [GitHub signature verification](https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries)
 and [webhook event payloads](https://docs.github.com/en/webhooks/webhook-events-and-payloads).
 
-Default-branch pushes use the head commit timestamp. Branch deletions
+Default-branch pushes use `repository.pushed_at` (Unix seconds or an
+offset-aware timestamp). When absent or null, OpsGuard uses the time
+the webhook reached the handler. The response preserves the optional
+head commit timestamp as `authored_at` for context. Branch deletions
 and non-default branches are skipped. Releases use the published action
 and publication time. Deployments require explicit success. A normal
 deployment creation waits for the successful deployment_status delivery,
 whose creation time is used. All three are recorded as deploy candidates.
-Pushes and releases can precede production rollout. Separate deliveries
-for the same commit can produce multiple entries.
+Pushes and releases can precede production rollout.
+
+Because delivery IDs are outside the signed body, OpsGuard also checks
+service, kind and case-insensitive commit SHA, or service, kind and exact
+version for releases. A database uniqueness constraint on GitHub identities
+protects concurrent retries. A push and later successful deployment for the
+same service and SHA share a single entry. The first timestamp wins,
+including for deliberate redeploys. The migration keeps historical rows
+and timestamps, including any duplicates, and backfills identity keys.
+It cannot recover push times for older records.
 
 ## Manual and CI changes
 
 POST /api/changes uses the existing incident webhook bearer token.
 Service, kind, version and a timestamp with UTC offset are required.
 Kinds are `deploy`, `config`, `feature_flag` and `infra`. Optional fields
-are commit_sha (7–64 hex characters), author, description, HTTP(S) url,
+are commit_sha (7–64 hex characters), authored_at, author, description, HTTP(S) url,
 source (default manual, github reserved) and delivery_id. Send a stable
 unique ID for retries. Otherwise the backend generates one.
 
@@ -86,12 +97,39 @@ event responses and status edits include suspect_changes. Each read uses
 the current direct dependencies and the incident service. The interval is
 inclusive from first_seen minus CHANGE_LOOKBACK_MINUTES (default 60) to
 first_seen. Late deliveries appear on refresh. Changes after onset are
-excluded. Ordering is descending by timestamp, then database ID.
-Investigation evidence snapshots the newest five as untrusted log entries.
+excluded. Suspects sort by descending score, then newest timestamp and
+highest database ID. The Changes timeline remains chronological.
+Investigation evidence snapshots the five highest-scoring suspects as
+untrusted log entries.
 Completed reports remain unchanged.
 
 The optional ranker receives minutes_since_last_change for each candidate
 at first_seen, or −1 if absent within the window. Offline training uses
 the detection boundary. Existing model weights ignore the new feature.
-The UI suggests reviewing a rollback only when the service matches the
-first prediction. Temporal proximity alone does not establish causation.
+
+### Suspect scores
+
+Scores are heuristics on a 0–100 scale. They are not probabilities.
+
+| Signal | Points |
+| --- | ---: |
+| Change within 15 minutes of first_seen | 50 |
+| Over 15 through 30 minutes | 25 |
+| Older within lookback | 10 |
+| Same service as the incident | +20 |
+| Ranker places the service first | +30 |
+| Ranker places the service second or third | +10 |
+| At least three server errors in the preceding minute | −50 |
+
+Only one time band and at most one rank bonus apply. Scores bottom out
+at zero. A score of 70 or higher is `likely`, otherwise `possible`.
+The API includes `score`, `label`, `service_rank` (null if unranked)
+and `prior_errors`. The latter counts HTTP 5xx and non-HTTP error or
+critical occurrences, including coalesced counts, from 60 seconds before
+the change up to but excluding the change. It excludes client errors
+and warnings. This fixed count is a proxy for elevated errors. Services
+with different traffic volumes may need different thresholds.
+
+With the optional ranker disabled or unavailable, no rank bonus applies.
+The UI suggests reviewing a rollback only for a likely change on the
+first-ranked service. An operator still needs to verify causality.

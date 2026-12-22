@@ -144,8 +144,8 @@ def test_correlation_in_both_orders(configured):
     assert change("order-service", 2).status_code == 200
     result = client.get("/api/incidents/" + incident["id"]).json()["incident"]
     assert [r["service"] for r in result["suspect_changes"]] == [
-        "order-service",
         "payment-service",
+        "order-service",
     ]
     assert (
         client.post(
@@ -229,3 +229,134 @@ def test_signed_deployment_and_tamper(configured):
         send(client, payload, "deployment", signature=signature).json()["status"]
         == "recorded"
     )
+
+
+@pytest.mark.parametrize("unix", [True, False])
+def test_push_uses_push_time_and_retains_authored_time(configured, unix):
+    client, _, _ = configured
+    pushed = AT.replace(microsecond=0) - timedelta(minutes=1)
+    authored = pushed - timedelta(days=1)
+    payload = dict(
+        PUSH,
+        repository=dict(
+            REPO, pushed_at=int(pushed.timestamp()) if unix else pushed.isoformat()
+        ),
+        head_commit=dict(PUSH["head_commit"], timestamp=authored.isoformat()),
+    )
+    row = send(client, payload).json()["change"]
+    assert datetime.fromisoformat(row["timestamp"]) == pushed
+    assert datetime.fromisoformat(row["authored_at"]) == authored
+    opened = post(client, dict(event(), timestamp=AT.isoformat()))["incident"]
+    assert opened["suspect_changes"][0]["id"] == row["id"]
+    assert send(client, payload, delivery="new-header").json() == {
+        "status": "duplicate"
+    }
+    assert client.get("/api/changes").json()["total"] == 1
+
+
+def test_receive_time_fallback_and_release_replay(configured):
+    client, _, _ = configured
+    before = datetime.now(timezone.utc)
+    row = send(client).json()["change"]
+    assert (
+        before <= datetime.fromisoformat(row["timestamp"]) <= datetime.now(timezone.utc)
+    )
+    release = dict(
+        repository=REPO,
+        action="published",
+        release=dict(tag_name="v7", published_at=AT.isoformat()),
+    )
+    assert send(client, release, "release", "first").json()["status"] == "recorded"
+    assert send(client, release, "release", "again").json()["status"] == "duplicate"
+    assert client.get("/api/changes").json()["total"] == 2
+
+
+def test_ranked_suspects_use_prior_errors_and_rank(configured, monkeypatch):
+    from test_incidents import log_event
+
+    client, _, settings = configured
+    settings.root_cause_ranker_enabled = True
+    ranked = ["order-service", "user-service", "payment-service"]
+    monkeypatch.setattr(
+        "app.root_cause.incident_prediction",
+        lambda *_: {"services": [{"service_name": s} for s in ranked]},
+    )
+    client.patch(
+        "/api/services/payment-service",
+        headers=HEADERS,
+        json={"depends_on": ranked[:2]},
+    ).raise_for_status()
+
+    def deploy(service, age):
+        client.post(
+            "/api/changes",
+            headers=HEADERS,
+            json=dict(
+                service=service,
+                kind="deploy",
+                version=str(age),
+                timestamp=(AT - timedelta(minutes=age)).isoformat(),
+            ),
+        ).raise_for_status()
+
+    deploy("order-service", 15)
+    deploy("user-service", 2)
+    deploy("payment-service", 1)
+    deploy("order-service", 31)
+    post(
+        client,
+        log_event(
+            level="ERROR",
+            count=3,
+            service_name="payment-service",
+            timestamp=(AT - timedelta(seconds=70)).isoformat(),
+        ),
+    )
+    post(
+        client,
+        log_event(
+            level="ERROR",
+            count=4,
+            service_name="order-service",
+            timestamp=(AT - timedelta(minutes=15)).isoformat(),
+        ),
+    )
+    before = post(client, dict(event(), timestamp=AT.isoformat()))["incident"]
+    suspects = before["suspect_changes"]
+    assert [(c["score"], c["label"]) for c in suspects] == [
+        (80, "likely"),
+        (60, "possible"),
+        (40, "possible"),
+        (30, "possible"),
+    ]
+    assert [c["prior_errors"] for c in suspects] == [0, 0, 0, 3]
+    assert (
+        client.get("/api/incidents/" + before["id"]).json()["incident"][
+            "suspect_changes"
+        ]
+        == suspects
+    )
+
+
+def test_existing_github_records_backfilled(tmp_path):
+    from app.database import build_engine, initialize_database
+    from app.models import github_identity
+    from sqlalchemy.orm import Session
+
+    engine = build_engine("sqlite:///" + str(tmp_path / "changes.db"))
+    with engine.begin() as conn:
+        conn.exec_driver_sql(
+            "CREATE TABLE changes (id INTEGER PRIMARY KEY, service TEXT, kind TEXT, commit_sha TEXT, version TEXT, source TEXT)"
+        )
+        for _ in range(2):
+            conn.exec_driver_sql(
+                "INSERT INTO changes (service,kind,commit_sha,version,source) VALUES ('shop','deploy','ABCD123','old','github')"
+            )
+    initialize_database(engine)
+    initialize_database(engine)
+    with Session(engine) as db:
+        assert db.scalars(select(Change.github_identity).order_by(Change.id)).all() == [
+            github_identity("shop", "deploy", "abcd123", "old"),
+            None,
+        ]
+    engine.dispose()

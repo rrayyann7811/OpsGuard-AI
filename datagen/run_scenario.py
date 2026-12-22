@@ -264,7 +264,26 @@ def export(tmp, directory, label, start, duration):
     (directory / "labels.json").write_text(encoded)
 
 
-async def run(scenario, duration, seed, output=OUTPUT):
+def ranked_snapshot(tmp):
+    """Use the frozen local model on the drained database, before cleanup."""
+    from sqlalchemy import create_engine, select
+    from sqlalchemy.orm import Session
+    from app.correlation import suspect_map
+    from app.models import Incident
+    from app.root_cause import incident_prediction
+
+    engine = create_engine("sqlite:///" + str(tmp / "run.db"))
+    try:
+        with Session(engine) as db:
+            incidents = db.scalars(select(Incident)).all()
+            predictions = {i.id: incident_prediction(db, i) for i in incidents}
+            result = suspect_map(db, incidents, 60, predictions=predictions)
+            (tmp / "correlations").write_text(json.dumps(result))
+    finally:
+        engine.dispose()
+
+
+async def run(scenario, duration, seed, output=OUTPUT, ranked=False):
     if not math.isfinite(duration) or duration < 3:
         raise ValueError("Duration must be at least three seconds")
     category, component = SCENARIOS[scenario]
@@ -392,6 +411,8 @@ async def run(scenario, duration, seed, output=OUTPUT):
             seed=seed,
             notes="",
         )
+        if ranked:
+            await asyncio.to_thread(ranked_snapshot, tmp)
         export(tmp, output / run_id, label, start, duration)
         return label
 

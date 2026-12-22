@@ -44,6 +44,7 @@ def initialize_database(bind):
     Base.metadata.create_all(bind=bind)
     with bind.begin() as connection:
         migrate_services(connection)
+        migrate_changes(connection)
         columns = {col["name"] for col in inspect(connection).get_columns("incidents")}
         for name, kind in (("template", "TEXT"), ("recurrence_of", "VARCHAR(36)")):
             if name not in columns:
@@ -82,6 +83,26 @@ def migrate_optional_fields(bind):
         finally:
             conn.rollback()
             conn.exec_driver_sql("PRAGMA foreign_keys=ON")
+
+
+def migrate_changes(connection):
+    """Keep historical duplicates, reserving their identity on the first row."""
+    from sqlalchemy import inspect, select
+    from app.models import Change, github_identity
+    columns = {col["name"] for col in inspect(connection).get_columns("changes")}
+    if "authored_at" not in columns:
+        connection.exec_driver_sql("ALTER TABLE changes ADD COLUMN authored_at TIMESTAMP")
+    if "github_identity" not in columns:
+        connection.exec_driver_sql("ALTER TABLE changes ADD COLUMN github_identity VARCHAR(64)")
+        rows = connection.execute(select(Change.id, Change.service, Change.kind, Change.commit_sha, Change.version)
+                                  .where(Change.source == "github").order_by(Change.id)).all()
+        seen = set()
+        for row in rows:
+            key = github_identity(row.service, row.kind, row.commit_sha, row.version)
+            if key not in seen:
+                connection.execute(Change.__table__.update().where(Change.id == row.id).values(github_identity=key))
+                seen.add(key)
+        connection.exec_driver_sql("CREATE UNIQUE INDEX ux_changes_github_identity ON changes(github_identity)")
 
 
 def migrate_services(connection):

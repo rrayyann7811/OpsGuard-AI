@@ -1,4 +1,3 @@
-import logging
 import asyncio
 import hashlib
 import hmac
@@ -14,7 +13,7 @@ from sqlalchemy import select, func, or_
 from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.database import get_db
-from app.correlation import suspects, suspect_map
+from app.correlation import suspects, suspect_map, prediction
 from app.models import Incident, IncidentEvent, Service as RegisteredService, now
 from app.service_catalog import ServiceName, V1Service
 from app.service_registry import ServiceUpdate, service_config
@@ -167,7 +166,8 @@ async def ingest(request: Request, event: EventInput | EventV2, wait: bool = Fal
     def fetch_changes():
         with request.app.state.factory() as db:
             row = db.get(Incident, result["incident"]["id"])
-            return suspects(db, row, get_settings().change_lookback_minutes)
+            settings = get_settings()
+            return suspects(db, row, settings.change_lookback_minutes, enabled=settings.root_cause_ranker_enabled)
 
     result["incident"]["suspect_changes"] = await asyncio.to_thread(fetch_changes)
     return JSONResponse(result, status_code=200)
@@ -335,7 +335,8 @@ def list_incidents(page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, 
     total = db.scalar(select(func.count()).select_from(Incident).where(*filters))
     rows = db.scalars(select(Incident).where(*filters).order_by(Incident.last_seen.desc(), Incident.id.desc()).offset((page-1)*page_size).limit(page_size))
     rows = list(rows)
-    changes = suspect_map(db, rows, get_settings().change_lookback_minutes)
+    settings = get_settings()
+    changes = suspect_map(db, rows, settings.change_lookback_minutes, enabled=settings.root_cause_ranker_enabled)
     return {"items": [dict(incident_json(row), suspect_changes=changes[row.id]) for row in rows], "total": total, "page": page, "page_size": page_size}
 
 
@@ -343,14 +344,11 @@ def list_incidents(page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, 
 def detail(incident_id: UUID, db: Session = Depends(get_db)):
     row = find(db, incident_id)
     result = incident_json(row)
-    result["suspect_changes"] = suspects(db, row, get_settings().change_lookback_minutes)
-    if get_settings().root_cause_ranker_enabled:
-        from app.root_cause import incident_prediction
-        try:
-            result["root_cause_prediction"] = incident_prediction(db, row)
-        except Exception as exc:
-            logging.getLogger(__name__).warning("Root cause prediction unavailable (%s)", type(exc).__name__)
-            result["root_cause_prediction"] = None
+    settings = get_settings()
+    pred = prediction(db, row, settings.root_cause_ranker_enabled)
+    result["suspect_changes"] = suspects(db, row, settings.change_lookback_minutes, predictions={row.id: pred})
+    if settings.root_cause_ranker_enabled:
+        result["root_cause_prediction"] = pred
     return {"incident": result}
 
 
@@ -378,7 +376,7 @@ def change_status(incident_id: UUID, body: StatusInput, db: Session = Depends(ge
     row.updated_at = now()
     # last_received_at remains unchanged on status edits.
     db.commit()
-    return {"incident": dict(incident_json(row), suspect_changes=suspects(db, row, get_settings().change_lookback_minutes))}
+    return detail(incident_id, db)
 
 
 @router.patch("/services/{name}", dependencies=[Depends(management_auth)])

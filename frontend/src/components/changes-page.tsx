@@ -44,9 +44,19 @@ export function SuspectChanges({ incident }: { incident: Incident }) {
           );
           return (
             <li key={change.id}>
+              <strong>
+                {label(change.label)} · {change.score}/100
+              </strong>
+              <br />
               Started {minutes} {minutes === 1 ? 'minute' : 'minutes'} after{' '}
               <ChangeLink change={change} compact />
-              {change.service === top && (
+              {change.prior_errors >= 3 && (
+                <p>
+                  {change.prior_errors} errors were already recorded in the minute before this
+                  change.
+                </p>
+              )}
+              {change.label === 'likely' && change.service === top && (
                 <p>
                   Consider rolling back this change after verifying the evidence. It affects the
                   top-ranked service.

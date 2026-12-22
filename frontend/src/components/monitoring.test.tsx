@@ -419,7 +419,11 @@ const change = {
 it('links suspects and only suggests review for the top-ranked service', async () => {
   const current = {
     ...incident,
-    suspect_changes: [change, { ...change, id: 2, service: 'payment-service' }],
+    suspect_changes: [
+      { ...change, label: 'likely', score: 100 },
+      { ...change, id: 2, service: 'payment-service', label: 'likely', score: 80 },
+      { ...change, id: 3, label: 'possible', score: 50, prior_errors: 4 },
+    ],
     root_cause_prediction: {
       category: 'network',
       confidence: 0.6,
@@ -441,6 +445,9 @@ it('links suspects and only suggests review for the top-ranked service', async (
   expect(items[0].querySelector('a')?.href).toBe(change.url);
   expect(items[0].textContent).toContain('Consider rolling back');
   expect(items[1].textContent).not.toContain('Consider rolling back');
+  expect(items[2].textContent).toContain('Possible · 50/100');
+  expect(items[2].textContent).toContain('4 errors');
+  expect(items[2].textContent).not.toContain('Consider rolling back');
 });
 it('renders a timeline of recorded changes', async () => {
   vi.stubGlobal(

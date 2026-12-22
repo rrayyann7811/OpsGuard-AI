@@ -289,7 +289,7 @@ This read-only prediction leaves event payloads and incident status unchanged.
 ## Suspect changes
 
 Incident list and detail, status edits and committed event responses
-include a newest-first `suspect_changes` array. The current registry and
+include a `suspect_changes` array ordered by descending score, then recency. The current registry and
 the incident's first event time determine matches at read time. See
 [change ingestion and correlation](INTEGRATIONS.md) for fields and
 lookback rules. No event input fields or asynchronous acknowledgements

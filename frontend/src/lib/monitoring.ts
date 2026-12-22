@@ -2,6 +2,7 @@ import { publicDemoData } from './public-demo';
 import { isPublicDemo } from './runtime-mode';
 import { apiUrl } from './health';
 export type Change = {
+  authored_at?: string;
   id: number;
   service: string;
   kind: 'deploy' | 'config' | 'feature_flag' | 'infra';
@@ -14,7 +15,12 @@ export type Change = {
   source: string;
 };
 export type Incident = {
-  suspect_changes?: Change[];
+  suspect_changes?: (Change & {
+    score: number;
+    label: 'likely' | 'possible';
+    service_rank: number | null;
+    prior_errors: number;
+  })[];
   root_cause_prediction?: {
     label: 'predicted';
     evidence: 'events_only';

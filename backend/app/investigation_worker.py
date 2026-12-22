@@ -161,10 +161,11 @@ class InvestigationManager:
                     token = source_roots.set({row.service_name: service.source_root if service else None})
                     incident={key:getattr(row,key) for key in ('id','service_name','title','error_type','error_message','stack_trace','endpoint','http_status','occurrence_count')}
                     add({'kind':'log','content':json.dumps(incident)})
-                    changes = suspects(db, row, self.settings.change_lookback_minutes)
+                    changes = suspects(db, row, self.settings.change_lookback_minutes, enabled=self.settings.root_cause_ranker_enabled)
                     if changes:
                         # Change text is untrusted log evidence. Exclude URLs and delivery IDs.
-                        fields = ('service','kind','version','timestamp','commit_sha','author','description')
+                        fields = ('service','kind','version','timestamp','commit_sha','author','description',
+                                  'label','score','service_rank','prior_errors')
                         for change in changes[:5]:
                             item = {key: change[key] for key in fields}
                             item['description'] = item['description'][:512]

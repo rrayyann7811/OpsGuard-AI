@@ -1,7 +1,7 @@
 """Change timeline and authenticated delivery endpoints for the full API."""
 
 import hmac, json
-from datetime import timezone
+from datetime import datetime, timezone
 from typing import Literal
 from uuid import uuid4
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -20,7 +20,7 @@ from app.config import get_settings
 from app.correlation import serialize
 from app.database import get_db
 from app.incidents import webhook_auth
-from app.models import Change, Service
+from app.models import Change, Service, github_identity
 from app.redaction import redact, redaction_key
 from app.service_catalog import ServiceName
 
@@ -33,6 +33,7 @@ class ChangeInput(BaseModel):
     kind: Literal["deploy", "config", "feature_flag", "infra"]
     version: str = Field(min_length=1, max_length=256)
     timestamp: AwareDatetime
+    authored_at: AwareDatetime | None = None
     commit_sha: str | None = Field(None, pattern=r"^[a-fA-F0-9]{7,64}$")
     author: str = Field("", max_length=512)
     description: str = Field("", max_length=4096)
@@ -58,6 +59,27 @@ def record(db, item, settings):
     for field in ("author", "description"):
         data[field] = redact(data[field], key=key)
     data["timestamp"] = item.timestamp.astimezone(timezone.utc).replace(tzinfo=None)
+    if item.authored_at:
+        data["authored_at"] = item.authored_at.astimezone(timezone.utc).replace(
+            tzinfo=None
+        )
+    if item.source == "github":
+        # The signature covers the body, not the delivery header. The unique
+        # identity also protects against concurrent redeliveries.
+        data["github_identity"] = github_identity(
+            item.service, item.kind, item.commit_sha, item.version
+        )
+        same = (
+            func.lower(Change.commit_sha) == item.commit_sha.lower()
+            if item.commit_sha
+            else Change.version == item.version
+        )
+        if db.scalar(
+            select(Change.id).where(
+                Change.service == item.service, Change.kind == item.kind, same
+            )
+        ):
+            return {"status": "duplicate"}
     data["url"] = str(item.url) if item.url else None
     row = Change(**data)
     db.add(row)
@@ -65,7 +87,10 @@ def record(db, item, settings):
         db.commit()
     except IntegrityError:
         db.rollback()
-        if db.scalar(select(Change.id).where(Change.delivery_id == item.delivery_id)):
+        duplicate = Change.delivery_id == item.delivery_id
+        if data.get("github_identity"):
+            duplicate = duplicate | (Change.github_identity == data["github_identity"])
+        if db.scalar(select(Change.id).where(duplicate)):
             return {"status": "duplicate"}
         raise
     return {"status": "recorded", "change": serialize(row)}
@@ -100,7 +125,7 @@ def timeline(
     }
 
 
-def github_change(event, payload, delivery, mapping):
+def github_change(event, payload, delivery, mapping, received_at=None):
     """Only successful deployments are evidence. Creation alone is pending."""
     repo = payload["repository"]
     service = mapping.get(repo["full_name"].lower())
@@ -122,7 +147,12 @@ def github_change(event, payload, delivery, mapping):
             **fields,
             version=sha[:12],
             commit_sha=sha,
-            timestamp=head["timestamp"],
+            timestamp=(
+                repo.get("pushed_at")
+                if repo.get("pushed_at") is not None
+                else (received_at or datetime.now(timezone.utc))
+            ),
+            authored_at=head.get("timestamp"),
             url=head.get("url") or payload.get("compare"),
             description=(head.get("message") or "")[:4096],
             author=(head.get("author") or {}).get("name") or sender
@@ -161,6 +191,7 @@ def github_change(event, payload, delivery, mapping):
 
 
 async def signed_body(request: Request, settings=Depends(get_settings)):
+    request.state.received_at = datetime.now(timezone.utc)
     secret = settings.github_webhook_secret.get_secret_value()
     if not secret.strip():
         raise HTTPException(503, "GitHub webhook disabled")
@@ -191,7 +222,9 @@ def github(
         return {"status": "ignored"}
     try:
         mapping = {k.lower(): v for k, v in settings.github_repository_services.items()}
-        item = github_change(event, json.loads(body), delivery, mapping)
+        item = github_change(
+            event, json.loads(body), delivery, mapping, request.state.received_at
+        )
     except (KeyError, AttributeError, TypeError, ValueError, RecursionError):
         raise HTTPException(400, "Invalid webhook payload") from None
     if item is None:

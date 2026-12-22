@@ -74,4 +74,13 @@ class Change(Base):
     url: Mapped[str | None] = mapped_column(String(2048))
     timestamp: Mapped[datetime] = mapped_column(DateTime, index=True)
     source: Mapped[str] = mapped_column(String(64))
+    authored_at: Mapped[datetime | None] = mapped_column(DateTime)
+    github_identity: Mapped[str | None] = mapped_column(String(64), unique=True)
     delivery_id: Mapped[str] = mapped_column(String(128), unique=True)
+
+
+def github_identity(service, kind, sha, version):
+    import hashlib
+    import json
+    identity = ("commit", sha.lower()) if sha else ("release", version)
+    return hashlib.sha256(json.dumps([service, kind, *identity]).encode()).hexdigest()

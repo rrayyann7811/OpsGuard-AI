@@ -155,3 +155,24 @@ entire two-minute run, and each stack has at most one change. This tests
 temporal matching, with no evidence of discrimination among competing
 changes. Leakage checks passed. Most errors and most non-dependency
 errors each identified 5/16 roots, and first error identified 4/16.
+
+### Balanced change check
+
+Run from the repository root with the trusted local ranker installed and
+a fresh output directory.
+
+```sh
+PYTHONPATH=backend backend/.venv/bin/python datagen/run_batch.py --balanced-changes --runs 20 --duration 60 --seed 7100 --jobs 4 --output datasets/generated/balanced-changes-7100
+backend/.venv/bin/python datagen/change_check.py datasets/generated/balanced-changes-7100 --balanced
+```
+
+The balanced plan uses ten consecutive bad_config_deploy seeds. It cycles
+through the eight other fault scenarios using the first ten later seeds
+whose existing harmless deploy schedule falls before 17% of the run.
+Fault injection begins at 18% or later. Selection is independent of the
+target service, observed errors and ranker predictions. The checker
+validates the actual timestamps, unique run IDs and group sizes. It
+requires the deploy to precede each control fault, and to coincide with
+the injected change on the true service in treated runs. After ingestion
+drains, the frozen event-only model scores each incident on its recorded
+events. This does not change the product's ranker setting or train a model.
