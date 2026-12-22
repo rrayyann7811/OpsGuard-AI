@@ -104,8 +104,26 @@ def test_conversion(tmp_path, monkeypatch):
             "time,user_istio-request-total,user_istio-latency-50,user_istio-latency-95\n"
             + "".join(f"{t},1,0.001,0.005\n" for t in range(1705824258, 1705824268)),
         )
+        for system in ("OB", "TT"):
+            for name in list(archive.namelist()):
+                if name.startswith(prefix):
+                    data = archive.read(name)
+                    if system == "OB" and name.endswith("metrics.csv"):
+                        data = (
+                            data.replace(b"user_istio-latency-95", b"unused")
+                            + b",3,4,5\n"
+                        )
+                    archive.writestr(name.replace("RE2-SS", f"RE2-{system}"), data)
     with zipfile.ZipFile(tmp_path / "fixture.zip") as archive:
+        for system in ("OB", "TT"):
+            other = convert_case(
+                archive, prefix.replace("SS", system), output=tmp_path / "unseen"
+            )
+            assert other["run_id"] == f"{system.lower()}-user_cpu-1"
+            _, windows = rca["load"](tmp_path / "unseen" / other["run_id"])
+            assert windows[0]["p95_ms"] == (0 if system == "OB" else 5)
         label = convert_case(archive, prefix)
+        assert label["run_id"] == "ss-user_cpu-1"
     events, metrics = rca["load"](tmp_path / label["run_id"])
     assert label["category"] == "capacity" and label["root_cause_service"] == "user"
     assert (
@@ -225,6 +243,10 @@ def test_exact_mcnemar_discordant_pairs():
     loss = ("a", [], ["a"])
     ties = [("a", ["a"], ["a"]), ("a", [], [])]
     test = rca["mcnemar"]
+    assert test([win] * 6 + [loss], k=3) == dict(method_only=0, baro_only=1, p=1)
+    assert test([("a", ["x", "y", "a"], ["x", "y", "z", "a"])] * 6, k=3) == dict(
+        method_only=6, baro_only=0, p=0.03125
+    )
     assert test(ties) == dict(method_only=0, baro_only=0, p=1.0)
     assert test([win] * 10 + [loss] * 9 + ties * 8 + ties[:1]) == dict(
         method_only=10, baro_only=9, p=1.0
@@ -234,7 +256,9 @@ def test_exact_mcnemar_discordant_pairs():
 
 
 def test_mcnemar_only_in_pooled_table(capsys):
-    label = dict(source="datagen", scenario="fault", root_cause_service="api", category="code")
+    label = dict(
+        source="datagen", scenario="fault", root_cause_service="api", category="code"
+    )
     preds = {"BARO": (["api"], None), "first": ([], None)}
     rca["report"]("Detected", [(label, preds)], {})
     output = capsys.readouterr().out

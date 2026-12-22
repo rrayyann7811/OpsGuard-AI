@@ -1817,3 +1817,67 @@ can be missed. The results measure page churn within those recordings.
 The ingestion check (`bash benchmarks/feasibility/run.sh --skip-load`)
 accepted 3,573/3,573 events before and after the batch changes. Both
 runs produced 118 groups with 0.9930 grouping accuracy.
+
+## Frozen RCAEval transfer
+
+The existing v3 ranker, BARO and the similar-case vote ran on all 90
+numbered RE2-OB cases (Online Boutique) and all 90 numbered RE2-TT cases
+(Train Ticket). Neither system contributed training or validation data.
+The control uses the original 18 held-out Sock Shop cases. Other Sock Shop
+cases were in training, so only OB and TT test transfer to unseen systems.
+
+The simple detector sets the boundary for all three methods. The evaluation
+uses the recorded observations, including evidence after the trigger.
+A missing alert counts as a miss at both cutoffs. The ranker uses BARO
+features and the same five retrieved neighbours as the vote. The index
+contains only the 178 frozen v3 training faults. None of their root service
+names match the OB or TT targets, so the unmodified vote cannot return a
+correct service on either system. No service mapping or retraining was used.
+
+Each cell shows correct cases, accuracy and a 95% Wilson interval in
+percent. Paired columns show method-only hits / BARO-only hits and
+two-sided exact McNemar p against BARO at the indicated cutoff. These
+are unadjusted case-level comparisons. Replicates share fault types and
+infrastructure, so the intervals do not measure uncertainty across systems.
+
+| System | Method | Top-1 | vs BARO at 1 | Top-3 | vs BARO at 3 |
+|---|---|---|---|---|---|
+| Sock Shop | ranker | 10/18 55.6% [33.7, 75.4] | 2/3, p=1 | 13/18 72.2% [49.1, 87.5] | 1/3, p=0.625 |
+| Sock Shop | BARO | 11/18 61.1% [38.6, 79.7] | — | 15/18 83.3% [60.8, 94.2] | — |
+| Sock Shop | similar-case vote | 4/18 22.2% [9.0, 45.2] | 2/9, p=0.0654297 | 12/18 66.7% [43.7, 83.7] | 2/5, p=0.453125 |
+| Online Boutique | ranker | 46/90 51.1% [41.0, 61.2] | 9/9, p=1 | 67/90 74.4% [64.6, 82.3] | 3/5, p=0.726562 |
+| Online Boutique | BARO | 46/90 51.1% [41.0, 61.2] | — | 69/90 76.7% [66.9, 84.2] | — |
+| Online Boutique | similar-case vote | 0/90 0.0% [0.0, 4.1] | 0/46, p=2.84217e-14 | 0/90 0.0% [0.0, 4.1] | 0/69, p=3.38813e-21 |
+| Train Ticket | ranker | 16/90 17.8% [11.2, 26.9] | 7/3, p=0.34375 | 32/90 35.6% [26.4, 45.8] | 6/4, p=0.753906 |
+| Train Ticket | BARO | 12/90 13.3% [7.8, 21.9] | — | 30/90 33.3% [24.5, 43.6] | — |
+| Train Ticket | similar-case vote | 0/90 0.0% [0.0, 4.1] | 0/12, p=0.000488281 | 0/90 0.0% [0.0, 4.1] | 0/30, p=1.86265e-09 |
+
+The detector fired in all three sets. On Online Boutique the methods tied
+at top-1 despite disagreeing on which service was correct in 18 cases.
+On Train Ticket the ranker had four more top-1 hits than BARO. Neither
+system shows a statistically significant ranker advantage at either cutoff.
+The generated test_b gap of 55/80 vs 16/80 should not be extrapolated
+to new systems.
+
+### Reproduce the frozen evaluation
+
+Use the v3 training cases, base MiniLM cache, backend RAG environment,
+[benchmark dependencies](../datasets/requirements-rca.txt) and existing
+trusted model. The SHA-256 of models/root-cause.joblib for this run was
+`ed3494ef8906370caa84f1db84357dc252da577a34e5bc6edbc56502f3cad07e`.
+Download RE2-OB.zip and RE2-TT.zip from [Zenodo record 14504480](https://zenodo.org/records/14504480)
+(version 14590730) into datasets/raw. From the repository root run
+
+```sh
+HF_HUB_OFFLINE=1 backend/.venv/bin/python -m training.ranker.unseen OB TT
+# Optional control with the existing converted Sock Shop cases
+HF_HUB_OFFLINE=1 backend/.venv/bin/python -m training.ranker.unseen SS
+```
+
+The evaluator checks the published MD5s and streams numbered replicates
+through the Sock Shop converter into datasets/generated/rcaeval-unseen.
+It leaves the splits and weights unchanged. The extra OB directory
+checkoutservice_cpu/multi-source-data shares the injection time and logs
+of replicate 1 and is excluded. Rows without a timestamp cannot enter
+a ten-second window. Missing latency columns (including frontend-external
+in OB) use the loader's zero fallback for windows without finite values.

@@ -1,4 +1,4 @@
-"""Stream Sock Shop cases directly from the verified RE2 archive."""
+"""Stream RCAEval cases directly from the verified RE2 archive."""
 
 import csv, io, json, re, sys, uuid, hashlib, random, zipfile, math
 from collections import Counter, defaultdict
@@ -58,14 +58,23 @@ def event(row, case, i):
     ).model_dump(mode="json", exclude_none=True)
 
 
-def convert(z, prefix):
-    _, fault, n = prefix.split("/")
+def convert(z, prefix, *, output=None):
+    archive, fault, n = prefix.split("/")
+    system = archive.removeprefix("RE2-")
+    if system not in {"SS", "OB", "TT"}:
+        raise ValueError(archive)
     root, scenario = fault.rsplit("_", 1)
-    case = f"ss-{fault}-{n}"
-    dest = OUT / case
+    case = f"{system.lower()}-{fault}-{n}"
+    dest = (output or OUT) / case
     dest.mkdir(exist_ok=True, parents=True)
     # Use the observation clock even when injection is off the bucket grid.
-    start = int(float(next(records(z, prefix + "/metrics.csv"))["time"]))
+    # Some RE2 exports contain trailing samples with no observation clock.
+    def timed_rows():
+        for row in records(z, prefix + "/metrics.csv"):
+            if row["time"]:
+                yield row
+
+    start = int(float(next(timed_rows())["time"]))
     totals, errors = Counter(), Counter()
     with (dest / "events.jsonl").open("w") as out:
         for i, row in enumerate(records(z, prefix + "/logs.csv")):
@@ -79,7 +88,7 @@ def convert(z, prefix):
                 errors[key] += 1
                 print(json.dumps(ev), file=out)
     buckets = defaultdict(list)
-    for row in records(z, prefix + "/metrics.csv"):
+    for row in timed_rows():
         t = int(float(row["time"]))
         buckets[(t - start) // 10].append(row)
     services = [k.split("_")[0] for k in row if k.endswith("_istio-request-total")]
@@ -90,7 +99,7 @@ def convert(z, prefix):
             for s in services:
 
                 def value(metric):
-                    vals = [float(r[s + "_istio-" + metric] or "nan") for r in rows]
+                    vals = [float(r.get(s + "_istio-" + metric) or "nan") for r in rows]
                     return (
                         mean(v for v in vals if math.isfinite(v))
                         if any(map(math.isfinite, vals))
@@ -123,7 +132,7 @@ def convert(z, prefix):
         fault_start=stamp(int(z.read(prefix + "/inject_time.txt"))),
         fault_end=stamp(max(int(float(r["time"])) for r in buckets[max(buckets)]) + 1),
         seed=int(n),
-        notes="RE2-SS replicate as seed; end of observation as fault_end",
+        notes=f"RE2-{system} replicate as seed; end of observation as fault_end",
     )
     jsonschema.Draft7Validator(
         json.loads((HERE / "labels.schema.json").read_text()),

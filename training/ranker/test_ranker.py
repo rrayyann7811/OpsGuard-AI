@@ -82,9 +82,34 @@ def test_feedback_manifest_and_event_only_candidates(tmp_path):
     extra = dict(base, train=["train", uid])
     target.write_text(json.dumps(extra))
     assert list(feedback_cases(tmp_path)) == [(directory, label)]
-    events = [dict(service_name="user", timestamp=1, error_type="Bad", http_status=502, metadata={})]
+    events = [
+        dict(
+            service_name="user",
+            timestamp=1,
+            error_type="Bad",
+            http_status=502,
+            metadata={},
+        )
+    ]
     assert set(observations(events, [], None, [], [], directory)) == {"user", "orders"}
     for part in ("validation", "test", "test_b"):
         target.write_text(json.dumps(extra | {part: [uid]}))
         with pytest.raises(ValueError):
             list(feedback_cases(tmp_path))
+
+
+def test_unseen_report_counts_missed_detections_and_pairs_each_cutoff(capsys):
+    from training.ranker.unseen import report
+
+    report(
+        [
+            ("api", None),
+            ("api", {"ranker": ["other", "api"], "BARO": ["api"], "similar": []}),
+        ]
+    )
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0] == "Detected 1 of 2"
+    assert "| ranker | 0/2 " in lines[1]
+    assert "| 0/1, p=1 | 1/2 " in lines[1]
+    assert lines[1].endswith("| 0/0, p=1 |")
+    assert lines[3].count("0/2 ") == 2
