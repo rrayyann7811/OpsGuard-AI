@@ -8,7 +8,7 @@ import random
 from datetime import timedelta, timezone
 from email.utils import parsedate_to_datetime
 from typing import Literal
-from cryptography.fernet import Fernet
+from cryptography.fernet import Fernet, MultiFernet
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 from sqlalchemy import select, update, or_, and_
@@ -56,7 +56,11 @@ def defaults(kind):
 
 
 def cipher(config):
-    return Fernet(config.notify_secret_key.get_secret_value().encode())
+    keys = [Fernet(config.notify_secret_key.get_secret_value().encode())]
+    previous = config.notify_secret_key_previous.get_secret_value()
+    if previous:
+        keys.append(Fernet(previous.encode()))
+    return MultiFernet(keys)
 
 
 def decrypt(channel, config):
@@ -78,6 +82,11 @@ def public(channel, config):
     result = {
         k: getattr(channel, k) for k in ("id", "name", "kind", "enabled", "rules")
     }
+    result["paused_until"] = (
+        channel.retry_at.replace(tzinfo=timezone.utc)
+        if channel.retry_at and channel.retry_at > now()
+        else None
+    )
     result["hints"] = {k: v[-4:] for k, v in decrypt(channel, config).items()}
     return result
 
@@ -473,23 +482,24 @@ def message(c, n, config, at, page_key=None):
     return url, encode(payload), headers
 
 
+MAX_RETRY_SECONDS = 900
+
+
 def retry_after(value, at):
+    if not value:
+        return 0
+    value = value.strip()
     try:
-        if value and value.isdecimal():
-            return max(0, int(value))
-        return (
-            max(
-                0,
-                (
-                    parsedate_to_datetime(value)
-                    .astimezone(timezone.utc)
-                    .replace(tzinfo=None)
-                    - at
-                ).total_seconds(),
+        if value.isdecimal():
+            seconds = int((value.lstrip("0") or "0")[:5])
+        else:
+            deadline = (
+                parsedate_to_datetime(value)
+                .astimezone(timezone.utc)
+                .replace(tzinfo=None)
             )
-            if value
-            else 0
-        )
+            seconds = (deadline - at).total_seconds()
+        return min(MAX_RETRY_SECONDS, max(0, seconds))
     except (ValueError, TypeError, OverflowError):
         return 0
 
@@ -591,9 +601,7 @@ def cycle(factory, config, at=None, transport=notify_http.post, stop=None):
             delivery.error = error
             finished = at or now()
             if delay:
-                db.get(Channel, c.id).retry_at = finished + timedelta(
-                    seconds=min(delay, 31536000)
-                )
+                db.get(Channel, c.id).retry_at = finished + timedelta(seconds=delay)
             if error is None:
                 delivery.status = "sent"
                 delivery.sent_at = finished
@@ -607,9 +615,9 @@ def cycle(factory, config, at=None, transport=notify_http.post, stop=None):
             elif delivery.attempts >= config.notify_max_attempts:
                 delivery.status = "dead"
             else:
-                backoff = min(900, 2**delivery.attempts)
+                backoff = min(MAX_RETRY_SECONDS, 2**delivery.attempts)
                 seconds = max(delay, random.uniform(backoff / 2, backoff))
-                delivery.next_at = finished + timedelta(seconds=min(seconds, 31536000))
+                delivery.next_at = finished + timedelta(seconds=seconds)
 
 
 async def worker(stop, factory, config):

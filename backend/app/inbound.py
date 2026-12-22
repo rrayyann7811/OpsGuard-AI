@@ -2,6 +2,10 @@
 
 import asyncio
 import base64
+import gzip
+import io
+import logging
+import zlib
 import hashlib
 import hmac
 import json
@@ -9,10 +13,11 @@ from datetime import datetime, timezone
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, HTTPException, Request, Response
-from google.protobuf.json_format import ParseDict, ParseError
+from google.protobuf.json_format import MessageToJson, ParseDict, ParseError
 from google.protobuf.message import DecodeError
 from opentelemetry.proto.collector.logs.v1.logs_service_pb2 import (
     ExportLogsServiceRequest,
+    ExportLogsServiceResponse,
 )
 from pydantic import PrivateAttr
 
@@ -178,7 +183,7 @@ def logs(body, binary):
                 )
 
 
-async def accept(request, events):
+async def accept(request, events, *, partial=False):
     try:
         batch = []
         for item in events:
@@ -198,8 +203,20 @@ async def accept(request, events):
     ):
         raise HTTPException(400, "Invalid integration payload") from None
     allowed = await allowed_services(request, batch)
-    if any(e.service_name not in allowed for e in batch):
-        raise HTTPException(422, "Unregistered service")
+    unknown = {e.service_name for e in batch if e.service_name not in allowed}
+    skipped = 0
+    if unknown:
+        if not partial:
+            raise HTTPException(422, "Unregistered service")
+        registered = [e for e in batch if e.service_name in allowed]
+        skipped = len(batch) - len(registered)
+        logging.getLogger(__name__).warning(
+            "%s skipped %d records from unregistered services %s",
+            request.url.path,
+            skipped,
+            ", ".join(sorted(unknown)),
+        )
+        batch = registered
     queue = request.app.state.ingest
     if queue.closing or queue.queue.qsize() + len(batch) > queue.queue.maxsize:
         raise HTTPException(429, "Queue full", headers={"Retry-After": "1"})
@@ -207,7 +224,10 @@ async def accept(request, events):
     results = await asyncio.gather(*replies)
     if not all(results):
         raise HTTPException(503, "Persistence failed")
-    return {"accepted": sum(not result.get("ignored") for result in results)}
+    result = {"accepted": sum(not item.get("ignored") for item in results)}
+    if partial:
+        result["skipped"] = skipped
+    return result
 
 
 def bearer(request):
@@ -221,7 +241,9 @@ def bearer(request):
 async def alertmanager(request: Request):
     bearer(request)
     return await accept(
-        request, prometheus(await request.body(), request.app.state.config)
+        request,
+        prometheus(await request.body(), request.app.state.config),
+        partial=True,
     )
 
 
@@ -240,6 +262,23 @@ async def sentry_hook(request: Request):
     return await accept(request, sentry(body, config))
 
 
+MAX_LOG_BYTES = 8 * 1024 * 1024
+
+
+def uncompress(body):
+    try:
+        # Limit output across all gzip members, including concatenated streams.
+        with gzip.GzipFile(fileobj=io.BytesIO(body), mode="rb") as stream:
+            data = stream.read(MAX_LOG_BYTES + 1)
+    except (OSError, EOFError, zlib.error):
+        raise HTTPException(400, "Invalid gzip stream") from None
+    if len(data) > MAX_LOG_BYTES:
+        raise HTTPException(413, "Decompressed logs exceed 8 MiB")
+    if not body:
+        raise HTTPException(400, "Invalid gzip stream")
+    return data
+
+
 @router.post("/v1/logs")
 async def otlp(request: Request):
     bearer(request)
@@ -247,5 +286,19 @@ async def otlp(request: Request):
     if media not in ("application/json", "application/x-protobuf"):
         raise HTTPException(415, "Unsupported encoding")
     binary = media == "application/x-protobuf"
-    await accept(request, logs(await request.body(), binary))
-    return Response(b"" if binary else b"{}", media_type=media)
+    encoding = ",".join(request.headers.getlist("content-encoding")).strip().lower()
+    if encoding not in ("", "identity", "gzip"):
+        raise HTTPException(415, "Unsupported content encoding")
+    body = await request.body()
+    if encoding == "gzip":
+        body = await asyncio.to_thread(uncompress, body)
+    result = await accept(request, logs(body, binary), partial=True)
+    reply = ExportLogsServiceResponse()
+    if result["skipped"]:
+        reply.partial_success.rejected_log_records = result["skipped"]
+        reply.partial_success.error_message = (
+            "Records from unregistered services were skipped"
+        )
+    return Response(
+        reply.SerializeToString() if binary else MessageToJson(reply), media_type=media
+    )

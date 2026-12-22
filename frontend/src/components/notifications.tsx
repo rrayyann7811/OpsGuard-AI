@@ -18,6 +18,7 @@ type Channel = {
   name: string;
   kind: Kind;
   enabled: boolean;
+  paused_until: string | null;
   rules: Rule[];
   hints: { endpoint?: string; secret?: string };
 };
@@ -212,6 +213,11 @@ function ChannelForm({ channel }: { channel?: Channel }) {
     </form>
   );
 }
+function Pause({ channel }: { channel?: Channel }) {
+  return channel?.paused_until ? (
+    <strong>Paused until {channel.paused_until.slice(0, 19).replace('T', ' ')} UTC</strong>
+  ) : null;
+}
 export function Notifications() {
   const { data, error } = usePolling<{ channels: Channel[]; deliveries: Delivery[] }>(
     '/api/admin/notifications',
@@ -226,7 +232,8 @@ export function Notifications() {
         {data?.channels?.map((c) => (
           <details key={c.id}>
             <summary className="account-row">
-              {c.name} · {labels[c.kind]} · {c.enabled ? 'Enabled' : 'Disabled'}
+              {c.name} · {labels[c.kind]} · {c.enabled ? 'Enabled' : 'Disabled'}{' '}
+              <Pause channel={c} />
             </summary>
             <ChannelForm channel={c} />
           </details>
@@ -241,6 +248,7 @@ export function Notifications() {
         {data?.deliveries?.map((d) => (
           <div className="account-row" key={d.notification_id + '-' + d.channel_id}>
             <strong>{data.channels.find((c) => c.id === d.channel_id)?.name}</strong>
+            <Pause channel={data.channels.find((c) => c.id === d.channel_id)} />
             <span>
               {d.kind} #{d.entity_id} · {d.action}
             </span>

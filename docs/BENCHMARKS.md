@@ -1791,3 +1791,29 @@ deliveries and two matched resolves in 366.3 seconds, including the
 retrying trigger and a process restart preserve the original key. This tests
 connection failure and recovery, not a crash after downstream acceptance
 before local commit. Receivers must deduplicate ambiguous retries.
+
+### Recovery hold on test_b
+
+Repeat the notification replay above with `--hold-seconds 0` and
+`--hold-seconds 30`. Both runs use outage key sharing and default routing.
+A flap is a new episode on the same service and objective within 15 minutes
+of resolution in the same recording. All observed flaps were availability alerts.
+
+| Split | Flaps before → after | Distinct PagerDuty opens before → after | Opens per run before → after |
+| --- | ---: | ---: | ---: |
+| 80 faults | 40 → 11 | 115 → 80 | 1.4375 → 1.00 |
+| 20 baselines | 1 → 0 | 7 → 5 | 0.35 → 0.25 |
+
+Fault runs with flaps fell from 31 to 10. All 80 faults and the same
+number of baselines (5) still paged. One of 81 fault opening requests
+reused an existing alert key for an outage. Each chat channel averaged
+6.425 messages per fault and 1.30 per baseline with the hold.
+
+The replay compresses the production 300-second hold to three 10-second
+windows. Synthetic recordings last only about two minutes. Episodes
+still firing at the end are left open, so later resolves and recurrences
+can be missed. The results measure page churn within those recordings.
+
+The ingestion check (`bash benchmarks/feasibility/run.sh --skip-load`)
+accepted 3,573/3,573 events before and after the batch changes. Both
+runs produced 118 groups with 0.9930 grouping accuracy.

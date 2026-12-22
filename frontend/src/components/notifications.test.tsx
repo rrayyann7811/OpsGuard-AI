@@ -15,6 +15,7 @@ it('renders masked channels, edits routes and queues a test without reposting se
     enabled: true,
     rules: [{ kinds: [], objectives: [], services: [] }],
     hints: { endpoint: 'abcd' },
+    paused_until: '2030-05-01T10:12:34+00:00',
   };
   const fetcher = vi.fn<(url: string, init?: RequestInit) => Promise<Partial<Response>>>(
     async () => ({
@@ -41,6 +42,7 @@ it('renders masked channels, edits routes and queues a test without reposting se
   try {
     await act(async () => root.render(<Notifications />));
     expect(host.textContent).toContain('HTTP 500');
+    expect(host.textContent?.match(/Paused until 2030-05-01 10:12:34 UTC/g)).toHaveLength(2);
     expect(host.textContent).toContain('PagerDuty key alert:5');
     const form = host.querySelector('form')!;
     expect(form.querySelector<HTMLInputElement>('input[type=password]')!.placeholder).toContain(

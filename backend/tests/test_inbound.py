@@ -203,6 +203,92 @@ def test_unmatched_recovery_is_not_a_new_incident(api):
         ],
     }
     response = client.post("/api/integrations/alertmanager", headers=HEADERS, json=body)
-    assert response.json() == {"accepted": 0}
+    assert response.json() == {"accepted": 0, "skipped": 0}
     with factory() as db:
         assert not db.scalar(select(Incident))
+
+
+def test_mixed_alertmanager(api, caplog):
+    client, factory, cfg = api
+    cfg.auto_register_services = False
+    alerts = [
+        dict(
+            labels=dict(service=name, alertname="Down"),
+            fingerprint=name,
+            status="firing",
+        )
+        for name in ["unknown-service", "payment-service"]
+    ]
+    result = client.post(
+        "/api/integrations/alertmanager",
+        headers=HEADERS,
+        json=dict(version="4", alerts=alerts),
+    )
+    assert result.json() == dict(accepted=1, skipped=1)
+    assert "unknown-service" in caplog.text
+    with factory() as db:
+        assert db.scalars(select(Incident.service_name)).all() == ["payment-service"]
+
+
+@pytest.mark.parametrize("binary", [True, False])
+def test_mixed_gzip_logs(api, caplog, binary):
+    import gzip
+    from google.protobuf.json_format import MessageToJson, Parse
+    from opentelemetry.proto.collector.logs.v1.logs_service_pb2 import (
+        ExportLogsServiceResponse,
+    )
+
+    client, factory, cfg = api
+    cfg.auto_register_services = False
+    req = ExportLogsServiceRequest()
+    for name, count in [("unknown-service", 2), ("payment-service", 1)]:
+        resource = req.resource_logs.add()
+        resource.resource.attributes.add(key="service.name").value.string_value = name
+        scope = resource.scope_logs.add()
+        for _ in range(count):
+            scope.log_records.add(severity_number=17).body.string_value = "bad"
+    body = (
+        req.SerializeToString()
+        if binary
+        else b" " * 1048576 + MessageToJson(req).encode()
+    )
+    media = "application/x-protobuf" if binary else "application/json"
+    r = client.post(
+        "/v1/logs",
+        headers={**HEADERS, "Content-Type": media, "Content-Encoding": "gzip"},
+        content=gzip.compress(body),
+    )
+    assert r.status_code == 200, r.text
+    reply = (
+        ExportLogsServiceResponse.FromString(r.content)
+        if binary
+        else Parse(r.text, ExportLogsServiceResponse())
+    )
+    assert reply.partial_success.rejected_log_records == 2
+    assert reply.partial_success.error_message and "unknown-service" in caplog.text
+    with factory() as db:
+        assert db.scalars(select(Incident.service_name)).all() == ["payment-service"]
+
+
+def test_log_encoding_limits(api):
+    import gzip
+
+    client, _, _ = api
+    member = gzip.compress(b" " * 4194304)
+    for encoding, body, status in [
+        ("br", b"x", 415),
+        ("gzip", b"bad", 400),
+        ("gzip", member * 2 + gzip.compress(b"x"), 413),
+    ]:
+        assert (
+            client.post(
+                "/v1/logs",
+                headers={
+                    **HEADERS,
+                    "Content-Type": "application/json",
+                    "Content-Encoding": encoding,
+                },
+                content=body,
+            ).status_code
+            == status
+        )

@@ -140,7 +140,7 @@ of score. The order stays the same and the rollback note is suppressed.
 
 ## Notifications and inbound alerts
 
-Use the full backend with the migrations through revision 0008. The hosted
+Use the full backend with the migrations through revision 0009. The hosted
 read-only application and public demo do not deliver or receive alerts.
 Use HTTPS at the edge. Restrict inbound routes to the intended senders.
 Keep the administration dashboard private. The Compose proxy forwards
@@ -274,7 +274,10 @@ Open and resolve bypass throttling. Updates are limited per entity and
 channel by `NOTIFY_UPDATE_MINUTES` (15, zero disables suppression).
 A pending trigger holds subsequent work for that entity and channel.
 Failures use exponential backoff with jitter capped at 900 seconds.
-HTTP 429 also pauses that channel for Retry-After (seconds or HTTP date).
+HTTP 429 pauses that channel for Retry-After (seconds or HTTP date),
+capped at 15 minutes per response. The channel list and delivery history
+show **Paused until** in UTC while the pause is active. Revision 0009 also
+limits outstanding long pauses and pending retries to 15 minutes from upgrade.
 After `NOTIFY_MAX_ATTEMPTS` (12 by default) a delivery becomes `dead`.
 Inspect the receiver and credentials before any manual remediation.
 Successful rows are never retried. A crash between receiver acceptance
@@ -293,13 +296,28 @@ addresses are blocked by default. For an intentional internal receiver set
 exception narrowly. Link-local and known metadata addresses stay blocked.
 Also restrict egress at the network layer.
 
+### Rotate notification keys
+
+1. Back up the database and old key separately. Generate a fresh Fernet
+   key as above. Stop old workers and writers before changing keys.
+2. Set `NOTIFY_SECRET_KEY_PREVIOUS` to the old key and `NOTIFY_SECRET_KEY`
+   to the new one on all backend instances. Restart with both keys.
+   [MultiFernet](https://cryptography.io/en/latest/fernet/#cryptography.fernet.MultiFernet)
+   reads either key and encrypts new credentials with the primary key.
+3. From `backend/` with the same database and secrets, run
+   `python -m app.notify_cli rotate-key`. This rewrites all channels,
+   including disabled ones, and audits each rotation in one transaction.
+   If decryption fails, correct the keys and retry. No changes commit on failure.
+4. After success remove `NOTIFY_SECRET_KEY_PREVIOUS`, restart and verify
+   that channels load. Keep the old key secured for pre-rotation backups.
+
 ### Inbound adapters
 
 Register services first unless automatic registration is explicitly
 enabled (the default). All three POST routes accept at most 1 MiB per request and
 1,000 mapped events. They use the existing v2 redaction and ingest queue.
 A full queue returns 429. Wait for a successful response before considering
-the batch committed. Use uncompressed requests. Bearer credentials belong
+the batch committed. Only OTLP supports gzip. Bearer credentials belong
 in the Authorization header, never the URL.
 
 **Prometheus Alertmanager.** Configure a [webhook receiver](https://prometheus.io/docs/alerting/latest/configuration/)
@@ -317,6 +335,10 @@ receivers:
             type: Bearer
             credentials_file: /run/secrets/opsguard
 ```
+
+With `AUTO_REGISTER_SERVICES=false`, unregistered alerts are skipped.
+HTTP 200 returns counts in `accepted` and `skipped`. Both Alertmanager
+and OTLP log warning messages naming the unregistered services.
 
 Use version 4 payloads with fingerprint, startsAt, status, labels.alertname
 and annotations.summary. Service comes from the label named by
@@ -347,7 +369,7 @@ and add `otlphttp/opsguard` to the logs pipeline.
 exporters:
   otlphttp/opsguard:
     logs_endpoint: https://ops.example.org/v1/logs
-    compression: none
+    compression: gzip
     headers:
       Authorization: "Bearer ${env:INCIDENT_WEBHOOK_TOKEN}"
 ```
@@ -356,3 +378,11 @@ Set resource attribute `service.name`. Numeric severity 17 (ERROR) and
 above maps to incidents. Supply `exception.type`, `exception.message` and
 `exception.stacktrace` as string attributes. The log body supplies a
 fallback message. Trace and span IDs are stored as hex attributes.
+
+Use identity or gzip encoding. Other content encodings return 415.
+The 1 MiB wire limit still applies. Gzip output across all members is
+limited to 8 MiB (413). Malformed gzip returns 400. When automatic
+registration is off, valid records are retained and unknown services
+produce HTTP 200 with OTLP `partial_success.rejected_log_records` and
+`error_message` (JSON `partialSuccess.rejectedLogRecords` and
+`errorMessage`). Check the warning and register missing services.

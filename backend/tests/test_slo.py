@@ -58,7 +58,7 @@ def test_restart(api):
         assert not db.scalar(select(Alert))
     with factory.begin() as db:
         db.add(window(t + timedelta(seconds=10)))
-    for delta in (20, 20, 80, 80):
+    for delta in (20, 20, 80, 80, 380, 380):
         evaluate(
             sessionmaker(bind=factory.kw["bind"]),
             settings,
@@ -74,7 +74,7 @@ def test_restart(api):
                     select(Notification).where(Notification.kind == "alert")
                 ).all()
             )
-            == 4
+            == 6
         )
         assert (
             db.scalars(
@@ -125,6 +125,7 @@ def test_connected_noise_needs_firing_alert(api):
 def test_resolved_alert_cannot_seed_late_neighbour(api):
     client, factory, settings = api
     settings.slo_windows = (30, 10, 60, 20)
+    settings.slo_resolve_hold_seconds = 0
     post(client)
     t = now()
     with factory.begin() as db:
@@ -348,4 +349,31 @@ def test_replay_counts_distinct_services_in_run_time():
     )
     assert replay(events, metrics, name)[1:] == (1, 2, name)
     events[-1]["timestamp"] = "2020-01-01T00:02:15Z"
-    assert replay(events, metrics, name)[1:] == (0, 2, None)
+    assert replay(events, metrics, name, hold_seconds=0)[1:] == (0, 2, None)
+
+
+def test_recovery_interrupted_across_restarts(api):
+    _, factory, cfg = api
+    cfg.slo_windows = (10, 10, 10, 10)
+    t = now()
+    with factory.begin() as db:
+        configure(db, name, targets, "test")
+        for offset, bad in [(0, 2), (10, 0), (20, 2), (30, 0)]:
+            db.add(window(t + timedelta(seconds=offset), bad=bad, p95=100))
+    for delta, start in [
+        (10, None),
+        (20, 20),
+        (30, None),
+        (40, 40),
+        (339, 40),
+        (340, 40),
+    ]:
+        evaluate(
+            sessionmaker(bind=factory.kw["bind"]), cfg, t + timedelta(seconds=delta)
+        )
+        with factory() as db:
+            a = db.scalars(select(Alert)).one()
+            assert a.recovering_since == (
+                t + timedelta(seconds=start) if start else None
+            )
+            assert bool(a.resolved) == (delta == 340)

@@ -29,7 +29,10 @@ pair must exceed 14.4 or both in the second must exceed 6. Each window
 requires `SLO_MIN_REQUESTS` (default 100). Partial history qualifies once
 traffic suffices. An episode stays firing while either eligible pair exceeds
 80% of its opening threshold. When neither does, including when traffic
-ages out, the same row resolves. The next evaluation resumes persisted
+ages out, a recovery timer starts. The episode resolves after
+`SLO_RESOLVE_HOLD_SECONDS` (default 300, zero for immediate resolution)
+at the next evaluation. A renewed burn above the hysteresis threshold
+resets the timer. Recovery start times persist across restarts. The next evaluation resumes persisted
 episodes after restart. There is no backfill of pages during downtime.
 
 Viewers can read `GET /api/outages` or open **Overview → Outages**.

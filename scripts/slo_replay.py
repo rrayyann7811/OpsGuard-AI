@@ -12,12 +12,13 @@ from app.incidents import signature
 from app.database import Base, build_engine
 from app.models import Incident, Alert, Outage, Service
 from app.observations import load, detect, request_windows
-from app.slo import Targets, signals, paging, reconcile, emit
+from app.slo import recovered, Targets, signals, paging, reconcile, emit
 
 config = Settings(
     _env_file=None,
     slo_windows=(30, 10, 60, 20),
     slo_min_requests=100,
+    slo_resolve_hold_seconds=30,
     outage_window_seconds=120,
 )
 targets = Targets(availability=99.9, latency_ms=500, latency_target=99)
@@ -36,7 +37,9 @@ def stamp(value):
     return utc(t.timestamp()) if t.tzinfo else t
 
 
-def replay(events, metrics, rank, observe=None, on_tick=None):
+def replay(events, metrics, rank, observe=None, on_tick=None, *, hold_seconds=None):
+    if hold_seconds is None:
+        hold_seconds = config.slo_resolve_hold_seconds
     rows = defaultdict(list)
     pages = []
     changes = []
@@ -50,7 +53,7 @@ def replay(events, metrics, rank, observe=None, on_tick=None):
             at = w.timestamp + timedelta(seconds=10)
             for key, rates in signals(windows, targets, at, config):
                 if key in active:
-                    if not paging(rates, 0.8):
+                    if recovered(active[key], rates, at, hold_seconds):
                         changes.append((at, active.pop(key), "resolve", rates))
                     elif rates != active[key].rates:
                         changes.append((at, active[key], "update", rates))

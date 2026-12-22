@@ -13,6 +13,7 @@ SourceSuffix = Annotated[str, Field(pattern=r"^\.[a-zA-Z0-9]+$")]
 class Settings(BaseSettings):
     public_url: str = "http://localhost:3000"
     notify_secret_key: SecretStr = SecretStr("")
+    notify_secret_key_previous: SecretStr = SecretStr("")
     notify_allow_cidrs: list[str] = []
     notify_max_attempts: int = Field(12, ge=1, le=100)
     notify_update_minutes: int = Field(15, ge=0, le=10080)
@@ -20,6 +21,7 @@ class Settings(BaseSettings):
     sentry_client_secret: SecretStr = SecretStr("")
     sentry_project_services: dict[str, str] = {}
     outage_window_seconds: int = Field(120, ge=0)
+    slo_resolve_hold_seconds: int = Field(300, ge=0)
     slo_min_requests: int = Field(100, ge=1)
     slo_windows: tuple[int,int,int,int] = (3600,300,21600,1800)
 

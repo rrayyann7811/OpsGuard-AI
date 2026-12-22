@@ -121,6 +121,16 @@ def paging(rates, factor=1):
     )
 
 
+def recovered(alert, rates, at, hold_seconds):
+    """Any renewed burn cancels the current recovery interval."""
+    if paging(rates, 0.8):
+        alert.recovering_since = None
+        return False
+    if alert.recovering_since is None:
+        alert.recovering_since = at
+    return (at - alert.recovering_since).total_seconds() >= hold_seconds
+
+
 def samples(db, slo, at, seconds):
     return db.scalars(
         select(RequestMetric).where(
@@ -225,7 +235,7 @@ def evaluate(factory, config, at=None):
                         )
                         db.add(alert)
                         emit(db, alert, "open", at)
-                elif not paging(rates, 0.8):
+                elif recovered(alert, rates, at, config.slo_resolve_hold_seconds):
                     alert.resolved = at
                     alert.rates = rates
                     emit(db, alert, "resolve", at)

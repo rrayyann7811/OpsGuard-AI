@@ -1,6 +1,6 @@
 """Count default fan-out on test_b. No endpoints, real credentials or HTTP."""
 
-import json, sys
+import argparse, json
 from datetime import datetime, timedelta
 from collections import Counter
 from sqlalchemy import select
@@ -66,7 +66,15 @@ def count(db):
 if __name__ == "__main__":
     from training.anomaly.data import cases
 
-    with open(sys.argv[1]) as fh:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("ranks")
+    parser.add_argument(
+        "--hold-seconds", type=int, default=config.slo_resolve_hold_seconds
+    )
+    args = parser.parse_args()
+    if args.hold_seconds < 0:
+        parser.error("hold must be nonnegative")
+    with open(args.ranks) as fh:
         ranks = dict(json.loads(line) for line in fh)
     totals = {"fault": Counter(), "baseline": Counter()}
     for path, label in cases("test_b"):
@@ -78,5 +86,11 @@ if __name__ == "__main__":
             stats.update(result)
             stats["chat"] += bool(result["slack", "open"])
 
-        replay(*load(path), ranks.get(path.name), observe, dispatch)
+        replay(
+            *load(path),
+            ranks.get(path.name),
+            observe,
+            dispatch,
+            hold_seconds=args.hold_seconds
+        )
     print(totals)

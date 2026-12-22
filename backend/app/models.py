@@ -170,6 +170,7 @@ class SLO(Base):
 
 class Alert(Base):
     __tablename__ = "alerts"
+    recovering_since: Mapped[datetime | None]
     outage_id: Mapped[int | None]
     id: Mapped[int] = mapped_column(primary_key=True)
     service: Mapped[str]

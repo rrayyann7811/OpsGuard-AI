@@ -573,3 +573,62 @@ def test_idle_poll_never_commits(isolated_database):
     commits.clear()
     notify.cycle(factory, cfg)
     assert not commits
+
+
+def test_pause_limit(delivery, monkeypatch):
+    from email.utils import format_datetime
+    from datetime import timezone
+
+    factory, cfg, at = delivery
+    assert (
+        notify.retry_after(
+            format_datetime((at + timedelta(days=1)).replace(tzinfo=timezone.utc)), at
+        )
+        == 900
+    )
+    notify.cycle(factory, cfg, at, lambda *_: (429, "31536000"))
+    until = at + timedelta(minutes=15)
+    with factory() as db:
+        c = db.scalar(select(Channel))
+        assert c.retry_at == db.scalar(select(Delivery.next_at)) == until
+        assert notify.public(c, cfg)["paused_until"] == until.replace(
+            tzinfo=timezone.utc
+        )
+        monkeypatch.setattr(notify, "now", lambda: until)
+        assert notify.public(c, cfg)["paused_until"] is None
+
+
+def test_rotate(delivery, monkeypatch):
+    from app import notify_cli
+    from cryptography.fernet import InvalidToken
+
+    factory, old, _ = delivery
+    cfg = config()
+    cfg.notify_secret_key_previous = old.notify_secret_key
+    with factory.begin() as db:
+        disabled = channel(cfg, "slack")
+        disabled.enabled = False
+        db.add(disabled)
+        Fernet(cfg.notify_secret_key.get_secret_value().encode()).decrypt(
+            disabled.credentials.encode()
+        )
+    with pytest.raises(InvalidToken):
+        notify_cli.rotate(factory, config(), "test")
+    monkeypatch.setattr(notify_cli, "SessionLocal", factory)
+    monkeypatch.setattr(notify_cli, "get_settings", lambda: cfg)
+    monkeypatch.setattr("sys.argv", ["notify_cli", "rotate-key"])
+    notify_cli.main()
+    cfg.notify_secret_key_previous = SecretStr("")
+    with factory() as db:
+        assert (
+            len(
+                db.scalars(
+                    select(Audit).where(Audit.action == "channel.rotate-key")
+                ).all()
+            )
+            == 2
+        )
+        for c in db.scalars(select(Channel)):
+            assert notify.decrypt(c, cfg)["endpoint"] == url
+            with pytest.raises(InvalidToken):
+                notify.decrypt(c, old)
