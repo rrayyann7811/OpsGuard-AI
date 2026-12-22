@@ -45,7 +45,11 @@ async def ready(client, endpoint, process):
         if process.poll() is not None:
             raise RuntimeError(f"Process exited during startup: {endpoint}")
         try:
-            if (await client.get(endpoint)).is_success:
+            response = await client.get(endpoint)
+            # The full API challenges anonymous probes after ASGI startup.
+            if response.is_success or (
+                response.request.url.path == "/api/health" and response.status_code == 401
+            ):
                 return
         except httpx.TransportError:
             pass

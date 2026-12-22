@@ -152,10 +152,22 @@ function WorkspaceShell({ children }: { children: React.ReactNode }) {
   );
 }
 export function Shell({ children }: { children: React.ReactNode }) {
+  const path = usePathname();
+  const hidden =
+    (isPublicDemo || isHostedApi) &&
+    ['/login', '/admin', '/outages', '/ops-health'].includes(path.replace(/\/$/, ''));
   const content = (
     <HealthProvider>
       <MonitoringProvider>
-        <WorkspaceShell>{children}</WorkspaceShell>
+        <WorkspaceShell>
+          {hidden ? (
+            <p>
+              This page requires a full deployment. <Link href="/">Return to overview</Link>
+            </p>
+          ) : (
+            children
+          )}
+        </WorkspaceShell>
       </MonitoringProvider>
     </HealthProvider>
   );

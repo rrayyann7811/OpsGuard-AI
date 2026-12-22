@@ -1,4 +1,4 @@
-# Phase 2 incident simulation
+# Incident simulation
 
 ## Start and stop
 
@@ -126,11 +126,8 @@ Containers use non-root node, read-only filesystems, dropped capabilities, no pr
 
 Automated tests exercise each service independently, invalid inputs, fault routes and gates, recovery, evidence, publisher failures/timeouts/concurrency, event field constraints and the actual cross-service HTTP flow. Docker must still be installed to verify image builds and container health on the target machine.
 
+## Connect the publisher
 
-## Phase 3 pipeline integration
-
-Configure INCIDENT_INGESTION_URL and the matching INCIDENT_WEBHOOK_TOKEN to send the same v1 events to FastAPI, in addition to stdout. Direct Node processes need exported variables; Compose accepts the same variables through environment substitution. Leave the URL empty for stdout-only operation. Credentials never belong in NEXT_PUBLIC configuration.
-
-See [the complete macOS demonstration](PHASE3_DEMO.md) for a real payment failure → SQLite → dashboard flow, repeated occurrence counting, backend restart, and explicitly confirmed cleanup of only marked disposable data. [Setup](SETUP_GUIDE.md) documents host/container URLs and [the contract](INCIDENT_EVENT_CONTRACT.md) documents authentication, limits and bounded retries. There is no Docker requirement for this flow. Docker builds/health remain separately unverified.
-
-Phase 3 analytics shows stored incident events; no fabricated traffic, error-rate or uptime measurements are shown. Health reflects actual polling of the three services. AI investigation and historical semantic indexing remain planned.
+Set INCIDENT_INGESTION_URL to the backend's /api/incidents/events endpoint
+and supply the matching INCIDENT_WEBHOOK_TOKEN before starting each service.
+For a connected stack see the demo profile in [deployment](DEPLOYMENT.md).

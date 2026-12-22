@@ -1,12 +1,10 @@
 # Resolution feedback and postmortems
 
-In local development set `ENABLE_INCIDENT_MANAGEMENT=true` and a dedicated
-`INCIDENT_MANAGEMENT_TOKEN` in the backend environment. Restart the backend
-to create the investigation_feedback table. Use the incident detail view,
-choose **Resolve with feedback**, select a confirmed candidate and category,
-and describe the fix. The token goes in the Authorization bearer header.
-All writes below require the same development, loopback and management
-checks as status changes. Hosted and public demo clients hide the form.
+Sign in as a responder or admin. In incident detail choose **Resolve with
+feedback**, select a confirmed service and category, and describe the fix.
+Send the [session cookie and CSRF header](DEPLOYMENT.md#full-api-access-contract)
+on writes. Only isolated development with AUTH_REQUIRED=false uses
+loopback management tokens. Both public modes hide the form.
 
 The form moves an open incident to INVESTIGATING first. If the next
 request fails, the incident remains investigating. The second request
