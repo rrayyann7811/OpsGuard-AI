@@ -535,9 +535,17 @@ def due(at):
 
 def cycle(factory, config, at=None, transport=notify_http.post, stop=None):
     # writer_owner holds a database-wide singleton lock for the entire lifespan.
-    with factory.begin() as db:
-        lock_write(db)
-        route(db, at or now(), config)
+    # An idle poll must not contend with ingestion or commit a write transaction.
+    with factory() as db:
+        if db.scalar(select(Channel.id).limit(1)) is None:
+            return
+        unrouted = db.scalar(
+            select(Notification.id).where(Notification.routed_at.is_(None)).limit(1)
+        )
+    if unrouted is not None:
+        with factory.begin() as db:
+            lock_write(db)
+            route(db, at or now(), config)
     cutoff = at or now()
     for _ in range(50):
         if stop and stop.is_set():

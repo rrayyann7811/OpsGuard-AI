@@ -556,3 +556,20 @@ def test_failed_trigger_blocks_handoff_and_resolve(isolated_database):
         "trigger",
         "resolve",
     ]
+
+
+def test_idle_poll_never_commits(isolated_database):
+    from sqlalchemy import event
+
+    initialize_database(isolated_database)
+    factory = sessionmaker(isolated_database)
+    cfg = config()
+    commits = []
+    event.listen(isolated_database, "commit", lambda _: commits.append(True))
+    notify.cycle(factory, cfg)
+    assert not commits
+    with factory.begin() as db:
+        db.add(channel(cfg))
+    commits.clear()
+    notify.cycle(factory, cfg)
+    assert not commits

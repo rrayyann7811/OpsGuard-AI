@@ -1784,6 +1784,10 @@ messages queued. After the listener recovered, all 24 requests arrived
 with 24 distinct idempotency keys. Four PagerDuty triggers (two opens
 and two updates) used two keys and each of the two resolves matched its
 trigger. Reopening the database and polling again sent nothing. The
-checkpoint drill took 354.1 seconds including backoff. This tests
+checkpoint drill took 354.1 seconds including backoff. A second drill
+with the persistent PagerDuty key migration produced the same 24 unique
+deliveries and two matched resolves in 366.3 seconds, including the
+300-second outage. The handoff tests also verified that a late join, a
+retrying trigger and a process restart preserve the original key. This tests
 connection failure and recovery, not a crash after downstream acceptance
 before local commit. Receivers must deduplicate ambiguous retries.
