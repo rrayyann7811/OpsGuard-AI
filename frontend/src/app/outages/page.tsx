@@ -19,6 +19,15 @@ export default function Outages() {
         ← Overview
       </Link>
       <h1>Outages</h1>
+      {live && (
+        <p>
+          An outage opens when an SLO burn alert is firing and a directly connected service is also
+          affected. Services without an SLO can join an outage but cannot start one.{' '}
+          <Link className="text-link" href="/#slos">
+            Set SLOs on the overview (admins)
+          </Link>
+        </p>
+      )}
       {!live && <p>Outages require the full deployment.</p>}
       {loading && <p>Loading outages…</p>}
       {error && <p>{error}</p>}

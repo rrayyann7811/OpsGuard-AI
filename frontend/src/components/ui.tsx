@@ -41,12 +41,14 @@ export function StatCard({
   );
 }
 export function Panel({
+  id,
   title,
   description,
   action,
   children,
   className = '',
 }: {
+  id?: string;
   title: string;
   description?: string;
   action?: ReactNode;
@@ -54,7 +56,7 @@ export function Panel({
   className?: string;
 }) {
   return (
-    <section className={`panel ${className}`}>
+    <section id={id} className={`panel ${className}`}>
       <div className="panel-heading">
         <div>
           <h2>{title}</h2>

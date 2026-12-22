@@ -86,16 +86,70 @@ def test_restart(api):
         )
 
 
-def test_connected(api):
+def test_connected_noise_needs_firing_alert(api):
     client, factory, settings = api
     with factory.begin() as db:
         db.get(Service, "order-service").depends_on = [name]
     for s in ("order-service", name, "user-service"):
         post(client, dict(event(), service_name=s))
-    evaluate(factory, settings)
+    t = now()
+    evaluate(factory, settings, t)
+    with factory.begin() as db:
+        assert not db.scalar(select(Outage))
+        assert not db.scalar(select(Notification))
+        assert all(i.outage_id is None for i in db.scalars(select(Incident)))
+        configure(db, name, targets, "test")
+        db.add(window(t, p95=100))
+    for delta in (30, 60):
+        evaluate(factory, settings, t + timedelta(seconds=delta))
     items = client.get("/api/outages").json()["items"]
     assert len(items) == 1
-    assert next(g for g in items if len(g["members"]) == 2)["origin"] == name
+    group = items[0]
+    assert group["origin"] == name
+    assert {m["service"] for m in group["members"]} == {name, "order-service"}
+    with factory() as db:
+        assert (
+            db.scalar(
+                select(Incident).where(Incident.service_name == "user-service")
+            ).outage_id
+            is None
+        )
+        notice = db.scalars(
+            select(Notification).where(Notification.kind == "outage")
+        ).one()
+        assert notice.action == "open"
+        assert len(notice.payload["members"]) == 3
+        assert any(m["status"] == "FIRING" for m in notice.payload["members"])
+
+
+def test_resolved_alert_cannot_seed_late_neighbour(api):
+    client, factory, settings = api
+    settings.slo_windows = (30, 10, 60, 20)
+    post(client)
+    t = now()
+    with factory.begin() as db:
+        configure(db, name, targets, "test")
+        db.get(Service, "order-service").depends_on = [name]
+        db.add(window(t, p95=100))
+    evaluate(factory, settings, t + timedelta(seconds=10))
+    evaluate(factory, settings, t + timedelta(seconds=40))
+    with factory() as db:
+        assert db.scalars(select(Alert)).one().resolved == t + timedelta(seconds=40)
+    post(
+        client,
+        dict(
+            event(),
+            service_name="order-service",
+            timestamp=(t + timedelta(seconds=45)).isoformat() + "Z",
+        ),
+    )
+    evaluate(factory, settings, t + timedelta(seconds=60))
+    with factory() as db:
+        assert not db.scalar(select(Outage))
+        assert all(i.outage_id is None for i in db.scalars(select(Incident)))
+        assert db.execute(
+            select(Notification.kind, Notification.action).order_by(Notification.id)
+        ).all() == [("alert", "open"), ("alert", "resolve")]
 
 
 def test_admin(secure):
@@ -214,6 +268,7 @@ def test_chain_requires_affected_intermediates(api):
     _, factory, settings = api
     t = now()
     with factory.begin() as db:
+        db.add(Alert(service="a", started=t, rates=[20] * 4, objective="availability"))
         for name, deps in zip("abcd", [["b"], ["c"], ["d"], []]):
             db.add(Service(name=name, display_name=name, depends_on=deps))
 
@@ -276,4 +331,21 @@ def test_replay_counts_distinct_services_in_run_time():
     events.append(
         dict(row, service_name="order-service", timestamp="2020-01-01T00:02:00Z")
     )
-    assert replay(events, [], name) == ([], 1, 2, name)
+    assert replay(events, [], name) == ([], 0, 2, None)
+    metrics = [
+        dict(
+            service_name=name,
+            timestamp="2020-01-01T00:01:50Z",
+            seconds=10,
+            requests=100,
+            count_5xx=2,
+            p95_ms=100,
+        )
+    ]
+    # The alert resolves at 00:02:10, after the 00:02:00 grouping tick.
+    metrics.append(
+        dict(metrics[0], timestamp="2020-01-01T00:02:00Z", count_5xx=0, requests=1000)
+    )
+    assert replay(events, metrics, name)[1:] == (1, 2, name)
+    events[-1]["timestamp"] = "2020-01-01T00:02:15Z"
+    assert replay(events, metrics, name)[1:] == (0, 2, None)
