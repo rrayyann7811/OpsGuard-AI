@@ -79,7 +79,7 @@ class ManagedCodexAdapter:
     def status(self):
         offline = self.client is not None and self.client.is_test_double is True
         return {'available': bool(offline and self.settings.agent_managed_enabled
-                                 and self.settings.agent_execution_enabled and self.settings.agent_auth_token
+                                 and self.settings.agent_execution_enabled and (self.settings.auth_required or self.settings.agent_auth_token)
                                  and self.settings.agent_managed_model and self.exporter.approved and not self._unresolved
                                  and getattr(self.client, 'configured', True)),
                 'backend': self.backend, 'mode': self.mode, 'live_available': False,

@@ -1580,3 +1580,13 @@ waits for queue drain before checking persisted occurrence counts.
 Use the quick and storm commands above with BENCHMARK_POSTGRES_URL set
 to a disposable postgresql+psycopg database with schema creation rights.
 Each replay creates and drops its own schema. Unset it for SQLite.
+
+## Account and route policy regression check
+
+The SQLite quick replay with `benchmarks/feasibility/run.sh --skip-load`
+accepted 3,573/3,573 v1 events before and after the account changes.
+Both runs yielded 118 incidents across 123 labels, 99.30% grouping
+accuracy and 96.70% alert reduction. The local rerun measured 1,521.6
+events/s and 10.30 ms p99. The disposable harness opts out of interactive
+login for health polling and retains bearer authentication for ingestion.
+The Compose check exercises authenticated reads with Secure cookies.

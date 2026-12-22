@@ -1,3 +1,4 @@
+import { sessionFetch } from './session';
 import { publicDemoData } from './public-demo';
 import { isPublicDemo } from './runtime-mode';
 import { apiUrl } from './health';
@@ -113,7 +114,7 @@ export function incidentPath(filters: {
 }
 export async function getData<T>(path: string, signal: AbortSignal): Promise<T> {
   if (isPublicDemo) return structuredClone(publicDemoData(path)) as T;
-  const response = await fetch(apiUrl + path, {
+  const response = await sessionFetch(apiUrl + path, {
     signal: AbortSignal.any([signal, AbortSignal.timeout(4000)]),
     cache: 'no-store',
   });

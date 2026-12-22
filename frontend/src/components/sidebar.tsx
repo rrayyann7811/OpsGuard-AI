@@ -1,4 +1,4 @@
-import { isPublicDemo } from '@/lib/runtime-mode';
+import { isHostedApi } from '@/lib/runtime-mode';
 import Link from 'next/link';
 import { Activity, ArrowUpRight, ChevronLeft, ShieldCheck } from 'lucide-react';
 import { apiUrl } from '@/lib/health';
@@ -34,7 +34,7 @@ export function Sidebar({
           <strong>Evidence before action.</strong>
           <p>Local RAG · Human review</p>
         </div>
-        {!isPublicDemo && (
+        {isHostedApi && (
           <a className="sidebar-docs" href={`${apiUrl}/docs`} target="_blank" rel="noreferrer">
             API documentation <ArrowUpRight size={15} />
           </a>

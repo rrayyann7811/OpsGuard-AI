@@ -12,6 +12,7 @@ from pydantic import TypeAdapter, BaseModel, ConfigDict, Field, AwareDatetime, U
 from sqlalchemy import select, func, or_
 from sqlalchemy.orm import Session
 from app.config import get_settings
+from app.accounts import audit
 from app.database import get_db, lock_write
 from app.correlation import suspects, suspect_map
 from app import feedback as learning
@@ -116,6 +117,8 @@ async def webhook_auth(authorization: Annotated[str | None, Header()] = None):
 
 
 def management_auth(request: Request, authorization: Annotated[str | None, Header()] = None):
+    if getattr(request.state, "actor", None):
+        return
     settings = get_settings()
     if settings.environment != "development" or not settings.enable_incident_management or request.client.host not in ("127.0.0.1", "::1"):
         raise HTTPException(403, "Local incident management is disabled")
@@ -386,9 +389,11 @@ def change_status(incident_id: UUID, body: StatusInput, request: Request, db: Se
         raise HTTPException(422, "Only resolved incidents accept feedback")
     if body.status != row.status:
         row.updated_at = now()
+        audit(db, getattr(request.state, "actor", "local-token"), "status." + body.status, row.id)
     row.status = body.status
     # last_received_at remains unchanged on status edits.
     if body.feedback:
+        audit(db, getattr(request.state, "actor", "local-token"), "feedback.submit", row.id)
         learning.save(db, row, body.feedback, get_settings(), request.app.state.knowledge)
     else:
         db.commit()
@@ -401,6 +406,7 @@ def submit_feedback(incident_id: UUID, body: learning.FeedbackInput, request: Re
     row = find(db, incident_id)
     if row.status != "RESOLVED":
         raise HTTPException(409, "Resolve the incident first")
+    audit(db, getattr(request.state, "actor", "local-token"), "feedback.submit", row.id)
     saved = learning.save(db, row, body, get_settings(), request.app.state.knowledge)
     return {"feedback": learning.feedback_json(saved)}
 
@@ -412,6 +418,7 @@ def retry_feedback(incident_id: UUID, request: Request, db: Session = Depends(ge
     saved = db.get(learning.InvestigationFeedback, row.id)
     if not saved or row.status != "RESOLVED":
         raise HTTPException(409, "Resolved feedback required")
+    audit(db, getattr(request.state, "actor", "local-token"), "feedback.retry", row.id)
     learning.publish(db, row, saved, get_settings(), request.app.state.knowledge)
     return {"feedback": learning.feedback_json(saved)}
 
@@ -429,7 +436,7 @@ def postmortem(incident_id: UUID, db: Session = Depends(get_db)):
 
 
 @router.patch("/services/{name}", dependencies=[Depends(management_auth)])
-def update_service(name: ServiceName, body: ServiceUpdate, db: Session = Depends(get_db)):
+def update_service(name: ServiceName, body: ServiceUpdate, request: Request, db: Session = Depends(get_db)):
     service = db.get(RegisteredService, name)
     if service is None:
         raise HTTPException(404, "Service not found")
@@ -437,6 +444,7 @@ def update_service(name: ServiceName, body: ServiceUpdate, db: Session = Depends
         body.apply(service, get_settings().agent_project_root)
     except (OSError, RuntimeError, ValueError):
         raise HTTPException(422, "Invalid service source root or dependency list") from None
+    audit(db, getattr(request.state, "actor", "local-token"), "service.edit", name)
     db.commit()
     return {"service": service_config(service)}
 

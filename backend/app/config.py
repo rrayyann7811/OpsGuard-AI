@@ -11,6 +11,7 @@ SourceSuffix = Annotated[str, Field(pattern=r"^\.[a-zA-Z0-9]+$")]
 
 
 class Settings(BaseSettings):
+    auth_required: bool = True
     app_name: str = "OpsGuard AI"
     redaction_salt: SecretStr = SecretStr("")
     environment: str = "development"

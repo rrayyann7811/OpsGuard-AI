@@ -124,7 +124,7 @@ cd services
 NODE_ENV=development ENABLE_FAULT_INJECTION=false HOST=127.0.0.1 PORT=3003 npm run start:payment
 ```
 
-Open **http://127.0.0.1:3000**; API documentation is at **http://127.0.0.1:8000/docs**. Stop only your own processes with Control-C. Use one backend worker for embedded Qdrant and the sequential investigation manager.
+From backend/ run `.venv/bin/python -m app.users_cli create admin@example.org --role admin` once. Sign in at **http://127.0.0.1:3000**. See [deployment and session API](docs/DEPLOYMENT.md). Stop only your own processes with Control-C. Use one backend worker for embedded Qdrant and the sequential investigation manager.
 
 Normal startup leaves fault injection off. For an authenticated incident demonstration, run `python3 scripts/prepare-incident-demo.py` from the root, then source the **exact environment path it prints** in both backend and payment terminals. This creates private matching credentials and isolated SQLite/Qdrant paths. Follow [the incident demonstration](docs/PHASE3_DEMO.md); never show tokens or modify the owner's primary database.
 
@@ -180,7 +180,7 @@ Check memory pressure before builds; do not run dev/build servers concurrently. 
 - Full browser/console/accessibility and four-width rendered QA remain incomplete.
 - `127.0.0.1:8000` in a visitor's browser refers to that visitor's computer, not the owner's Mac. A public Vercel frontend cannot use the owner's loopback backend.
 - Persistent SQLite, embedded Qdrant, background monitoring and investigation workers require an appropriate stateful backend host. They are not deployed by the frontend configuration.
-- Existing development action restrictions are not public multi-user authentication. Future hosted writes require a separate security design.
+- The full API requires local accounts by default. The public Render API stays read-only and has no user database.
 - Automatic hotfix execution and Phase 6 autonomous remediation are not enabled.
 
 ## License

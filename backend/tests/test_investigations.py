@@ -35,7 +35,7 @@ def investigation_api(tmp_path, isolated_database):
     fixture,sha=git_fixture(tmp_path/'fixture',ROOT)
     engine=isolated_database
     factory=sessionmaker(bind=engine)
-    settings=Settings(monitor_enabled=False,agent_project_root=str(fixture),agent_auth_token=TOKEN)
+    settings=Settings(auth_required=False, monitor_enabled=False,agent_project_root=str(fixture),agent_auth_token=TOKEN)
     def session():
         with factory() as db: yield db
     app.dependency_overrides[get_db]=session

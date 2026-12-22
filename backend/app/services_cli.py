@@ -1,5 +1,7 @@
 """List or provision services in the configured OpsGuard database."""
 import argparse
+import getpass
+from app.accounts import audit
 import json
 
 from pydantic import TypeAdapter, ValidationError
@@ -42,6 +44,7 @@ def main():
             except (ValueError, OSError, RuntimeError):
                 parser.error("Invalid source root or dependency list")
             db.add(service)
+            audit(db, "cli:" + getpass.getuser(), "service.edit", name)
             result = service_config(service)
     print(json.dumps(result, indent=2))
 

@@ -32,11 +32,11 @@ class CodexAdapter:
         self.checked=0
 
     def status(self):
-        configured = bool(self.settings.agent_execution_enabled and self.settings.agent_auth_token
+        configured = bool(self.settings.agent_execution_enabled and (self.settings.auth_required or self.settings.agent_auth_token)
             and self.settings.agent_codex_api_key.get_secret_value() and self.settings.agent_codex_model)
         if not configured:
             return {'available':False,'mode':self.mode,'sdk':'@openai/codex-sdk 0.169.0',
-                'message':'Live execution disabled or missing dedicated agent token, API key or model. No AI output is substituted.'}
+                'message':'Live execution disabled or missing authorization, API key or model. No AI output is substituted.'}
         if self.cached is None or (self.cached.get("available") and time.monotonic()-self.checked>30):
             try:
                 result=subprocess.run([shutil.which('node') or 'node',str(AGENT_DIR/'adapter.mjs'),'--status'],

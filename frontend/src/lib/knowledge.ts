@@ -1,3 +1,4 @@
+import { sessionFetch, sessionHeaders } from './session';
 import { isPublicDemo, isHostedApi } from './runtime-mode';
 import { apiUrl } from './health';
 export type HistoricalIncident = {
@@ -56,9 +57,9 @@ export async function searchKnowledge(
 ): Promise<SearchResponse> {
   if (isPublicDemo || isHostedApi)
     throw new Error('Semantic search is local-only. Browse the bundled synthetic examples.');
-  const response = await fetch(apiUrl + path, {
+  const response = await sessionFetch(apiUrl + path, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: sessionHeaders(),
     body: JSON.stringify(body),
     cache: 'no-store',
     signal: AbortSignal.any([signal, AbortSignal.timeout(60000)]),

@@ -56,7 +56,7 @@ it('does not fabricate connectivity or allow privileged actions', async () => {
   vi.stubGlobal('fetch', fetch);
   await expect(fetchHealth()).rejects.toThrow('offline');
   await expect(
-    investigationAction('/api/anything', '', {}, new AbortController().signal),
+    investigationAction('/api/anything', {}, new AbortController().signal),
   ).rejects.toThrow('disabled');
   expect(fetch).toHaveBeenCalledTimes(1);
 });

@@ -153,11 +153,11 @@ class OllamaAdapter:
         self._probe = {'available': False, 'message': 'Local Ollama availability has not been checked.'}
 
     def status(self):
-        configured = bool(self.settings.agent_execution_enabled and self.settings.agent_auth_token and self.settings.agent_ollama_model)
+        configured = bool(self.settings.agent_execution_enabled and (self.settings.auth_required or self.settings.agent_auth_token) and self.settings.agent_ollama_model)
         return {**self._probe, 'available': configured and self._probe['available'] and not self._unresolved,
                 'backend': self.backend, 'mode': self.mode, 'model': self.settings.agent_ollama_model,
                 'paid_authorization_required': False, 'tools_enabled': False,
-                'message': 'Local generation stop is unconfirmed; inspect Ollama before restarting the backend.' if self._unresolved else self._probe['message'] if configured else 'Local AI disabled: explicitly enable execution, set a local action token and select an installed model.'}
+                'message': 'Local generation stop is unconfirmed; inspect Ollama before restarting the backend.' if self._unresolved else self._probe['message'] if configured else 'Local AI disabled: explicitly enable execution, and select an installed model.'}
 
     def _client(self):
         return httpx.AsyncClient(base_url=self.origin, transport=self._transport,
@@ -240,12 +240,12 @@ class OllamaAdapter:
         except (TypeError, AttributeError, KeyError, ValueError):
             result['error_code'] = 'OLLAMA_INVALID_RESPONSE'
         result['can_start'] = bool(result['memory_guard'] == 'passed' and result['execution_enabled']
-                                   and result['action_token_configured'] and not self._unresolved and not self._active)
+                                   and (self.settings.auth_required or result['action_token_configured']) and not self._unresolved and not self._active)
         result['stop_unconfirmed'] = self._unresolved
         return result
 
     async def probe(self):
-        if not (self.settings.agent_execution_enabled and self.settings.agent_auth_token and self.settings.agent_ollama_model):
+        if not (self.settings.agent_execution_enabled and (self.settings.auth_required or self.settings.agent_auth_token) and self.settings.agent_ollama_model):
             return self.status()
         try:
             async with asyncio.timeout(min(3, self.settings.agent_ollama_timeout_seconds)):
@@ -284,7 +284,7 @@ class OllamaAdapter:
                 await asyncio.gather(task, return_exceptions=True)
 
     async def run(self, bundle):
-        if not (self.settings.agent_execution_enabled and self.settings.agent_auth_token and self.settings.agent_ollama_model):
+        if not (self.settings.agent_execution_enabled and (self.settings.auth_required or self.settings.agent_auth_token) and self.settings.agent_ollama_model):
             raise OllamaError('OLLAMA_DISABLED')
         if self._active:
             raise OllamaError('OLLAMA_CONCURRENCY_LIMIT')

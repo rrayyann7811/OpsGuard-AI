@@ -1,5 +1,7 @@
 'use client';
+import { useAccount } from './session';
 import { useState, type FormEvent } from 'react';
+import { sessionFetch, sessionHeaders } from '@/lib/session';
 import { apiUrl } from '@/lib/health';
 import { isHostedApi, isPublicDemo } from '@/lib/runtime-mode';
 import type { Incident } from '@/lib/monitoring';
@@ -10,6 +12,7 @@ const local = !isHostedApi && !isPublicDemo;
 export function Resolution({ incident: i }: { incident: Incident }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
+  const canAct = useAccount()?.role !== 'viewer';
   if (!local) return null;
   const url = apiUrl + '/api/incidents/' + encodeURIComponent(i.id);
   const saved = i.feedback;
@@ -18,14 +21,10 @@ export function Resolution({ incident: i }: { incident: Incident }) {
     event.preventDefault();
     const form = event.currentTarget;
     const data = new FormData(form);
-    (form.elements.namedItem('token') as HTMLInputElement).value = '';
     async function send(path: string, body: unknown) {
-      const r = await fetch(url + path, {
+      const r = await sessionFetch(url + path, {
         method: path === '/status' ? 'PATCH' : 'POST',
-        headers: {
-          Authorization: 'Bearer ' + data.get('token'),
-          'Content-Type': 'application/json',
-        },
+        headers: sessionHeaders(),
         redirect: 'error',
         body: JSON.stringify(body),
       });
@@ -62,7 +61,7 @@ export function Resolution({ incident: i }: { incident: Incident }) {
     } catch {
       setMessage(
         (began ? 'Marked investigating. ' : '') +
-          'Request failed. Check local management access, current status and form values.',
+          'Request failed. Check permissions, current status and form values.',
       );
     } finally {
       setBusy(false);
@@ -78,7 +77,44 @@ export function Resolution({ incident: i }: { incident: Incident }) {
           Confirmed {saved.root_cause_service} · {saved.category} — {saved.resolution}
         </p>
       )}
-      {(!saved || (resolved && (!saved.indexed || !saved.exported))) && (
+      {canAct && (
+        <div className="account-row">
+          {(i.status === 'OPEN'
+            ? ['INVESTIGATING']
+            : resolved
+              ? ['OPEN']
+              : ['OPEN', 'RESOLVED']
+          ).map((status) => (
+            <button
+              key={status}
+              className="button secondary"
+              disabled={busy}
+              onClick={async () => {
+                setBusy(true);
+                try {
+                  const r = await sessionFetch(url + '/status', {
+                    method: 'PATCH',
+                    headers: sessionHeaders(),
+                    body: JSON.stringify({ status }),
+                  });
+                  setMessage(r.ok ? 'Status updated. Refreshing…' : 'Status change failed.');
+                } catch {
+                  setMessage('Status change failed.');
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              {status === 'OPEN'
+                ? 'Reopen'
+                : status === 'RESOLVED'
+                  ? 'Resolve without feedback'
+                  : 'Acknowledge'}
+            </button>
+          ))}
+        </div>
+      )}
+      {canAct && (!saved || (resolved && (!saved.indexed || !saved.exported))) && (
         <details>
           <summary>
             {saved
@@ -152,10 +188,7 @@ export function Resolution({ incident: i }: { incident: Incident }) {
                 </label>
               </>
             )}
-            <label>
-              Local incident management token
-              <input type="password" name="token" autoComplete="off" required />
-            </label>
+
             <button disabled={busy}>
               {busy
                 ? 'Saving…'

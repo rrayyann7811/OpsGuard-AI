@@ -79,12 +79,15 @@ jobs:
           for key in REDACTION_SALT INCIDENT_WEBHOOK_TOKEN POSTGRES_PASSWORD; do
             if env -u "$key" docker compose config --quiet; then exit 1; fi
           done
-          docker compose --profile demo up --build --wait --wait-timeout 240
-          python3 smoke.py
+          docker compose --profile proxy --profile demo up --build --wait --wait-timeout 240
+          export SMOKE_PASSWORD=$(openssl rand -hex 24)
+          printf '%s\n%s\n' "$SMOKE_PASSWORD" "$SMOKE_PASSWORD" | docker compose exec -T backend python -m app.users_cli create smoke@example.org --role viewer
+          docker compose --profile proxy cp caddy:/data/caddy/pki/authorities/local/root.crt "$RUNNER_TEMP/root.crt"
+          SSL_CERT_FILE="$RUNNER_TEMP/root.crt" python3 smoke.py
       - if: failure()
-        run: docker compose --profile demo logs --tail 100
+        run: docker compose --profile proxy --profile demo logs --tail 100
       - if: always()
-        run: docker compose --profile demo down -v
+        run: docker compose --profile proxy --profile demo down -v
 
   node:
     runs-on: ubuntu-latest
