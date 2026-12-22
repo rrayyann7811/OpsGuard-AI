@@ -329,3 +329,230 @@ def test_retry_after_covers_new_work(delivery):
         db.add(note(at, id=3))
     notify.cycle(factory, cfg, at + timedelta(seconds=60), limited)
     assert len(calls) == 1
+
+
+@pytest.mark.parametrize("late_join", [False, True])
+def test_page_transfers_to_outage_and_resolves_only_with_group(
+    isolated_database, late_join
+):
+    from app.models import Alert, Outage, Service, Incident
+    from app.slo import emit, reconcile
+
+    initialize_database(isolated_database)
+    factory = sessionmaker(isolated_database)
+    cfg = config()
+    t = now()
+    requests = []
+
+    def receiver(_, body, headers, config):
+        requests.append(json.loads(body))
+        return 202, None
+
+    def drain(at):
+        notify.cycle(sessionmaker(isolated_database), cfg, at, receiver)
+
+    with factory.begin() as db:
+        db.add_all(
+            [
+                channel(cfg, "pagerduty"),
+                channel(cfg, "slack"),
+                Service(name="orders", display_name="orders", depends_on=["db"]),
+                Service(name="db", display_name="db"),
+            ]
+        )
+        first = Alert(
+            service="orders", objective="availability", started=t, rates=[20] * 4
+        )
+        db.add(first)
+        emit(db, first, "open", t)
+        first_id = first.id
+    if late_join:
+        drain(t)
+    at = t + timedelta(seconds=20)
+    with factory.begin() as db:
+        second = Alert(
+            service="db", objective="availability", started=at, rates=[18] * 4
+        )
+        incident = Incident(
+            service_name="db",
+            first_seen=at,
+            last_seen=at,
+            title="slow",
+            error_signature="slow",
+            error_type="timeout",
+            error_message="slow",
+            severity="high",
+        )
+        db.add_all([second, incident])
+        emit(db, second, "open", at)
+        reconcile(db, cfg, at, lambda _: None)
+        outage = db.scalars(select(Outage)).one()
+        key = f"alert:{first_id}" if late_join else f"outage:{outage.id}"
+    drain(at)
+    at += timedelta(seconds=30)
+    with factory.begin() as db:
+        for a in db.scalars(select(Alert)):
+            a.resolved = at
+            emit(db, a, "resolve", at)
+        reconcile(db, cfg, at, lambda _: None)
+    drain(at)
+    assert not any(r.get("event_action") == "resolve" for r in requests)
+    assert len([r for r in requests if "blocks" in r and "alert" in r["text"]]) == 4
+    at += timedelta(seconds=30)
+    with factory.begin() as db:
+        db.scalar(select(Incident)).status = "RESOLVED"
+        db.flush()
+        reconcile(db, cfg, at, lambda _: None)
+    drain(at)
+    drain(at + timedelta(minutes=1))
+    pages = [r for r in requests if "dedup_key" in r]
+    assert {r["dedup_key"] for r in pages} == {key}
+    assert [p["event_action"] for p in pages].count("resolve") == 1
+    assert pages[-1]["event_action"] == "resolve"
+    assert any("outage" in p.get("payload", {}).get("summary", "") for p in pages)
+
+
+def test_replay_counts_flaps_per_service_objective(isolated_database):
+    import runpy
+    from pathlib import Path
+    from app.models import Alert
+
+    count = runpy.run_path(
+        str(Path(__file__).resolve().parents[2] / "scripts/notify_replay.py")
+    )["count"]
+    initialize_database(isolated_database)
+    factory = sessionmaker(isolated_database)
+    t = now()
+    with factory.begin() as db:
+        for service, objective, minute in [
+            ("a", "availability", 0),
+            ("a", "latency", 2),
+            ("b", "availability", 3),
+            ("a", "availability", 16),
+            ("a", "availability", 33),
+        ]:
+            start = t + timedelta(minutes=minute)
+            db.add(
+                Alert(
+                    service=service,
+                    objective=objective,
+                    started=start,
+                    resolved=start + timedelta(minutes=1),
+                    rates=[10] * 4,
+                )
+            )
+        db.flush()
+        assert count(db)["flaps"] == 1
+
+
+def test_two_preexisting_pages_join_via_late_bridge(isolated_database):
+    from app.models import Alert, Incident, Service
+    from app.slo import emit, reconcile
+
+    initialize_database(isolated_database)
+    factory = sessionmaker(isolated_database)
+    cfg = config()
+    t = now()
+    calls = []
+
+    def receiver(_, body, headers, cfg):
+        data = json.loads(body)
+        calls.append((data["dedup_key"], data["event_action"]))
+        return 202, None
+
+    def tick(delta):
+        stamp = t + timedelta(seconds=delta)
+        with factory.begin() as db:
+            reconcile(db, cfg, stamp, lambda _: None)
+        notify.cycle(factory, cfg, stamp, receiver)
+
+    with factory.begin() as db:
+        db.add(channel(cfg, "pagerduty"))
+        db.add(Service(name="bridge", display_name="bridge", depends_on=["a", "b"]))
+        for service in ["a", "b"]:
+            alert = Alert(
+                service=service, objective="availability", rates=[20] * 4, started=t
+            )
+            db.add(alert)
+            emit(db, alert, "open", t)
+    tick(0)
+    keys = {key for key, action in calls}
+    assert len(keys) == 2
+    with factory.begin() as db:
+        db.add(
+            Incident(
+                service_name="bridge",
+                first_seen=t,
+                last_seen=t,
+                title="error",
+                severity="high",
+                error_signature="x",
+                error_type="Error",
+                error_message="error",
+            )
+        )
+    tick(30)
+    assert calls[-1] == calls[0]
+    with factory.begin() as db:
+        for a in db.scalars(select(Alert)):
+            a.resolved = t + timedelta(seconds=60)
+            emit(db, a, "resolve", a.resolved)
+    tick(60)
+    assert all(action == "trigger" for _, action in calls)
+    with factory.begin() as db:
+        assert db.scalar(select(Delivery).where(Delivery.status == "held"))
+        db.scalar(select(Incident)).status = "RESOLVED"
+    tick(90)
+    assert sorted(k for k, action in calls if action == "resolve") == sorted(keys)
+
+
+def test_failed_trigger_blocks_handoff_and_resolve(isolated_database):
+    from app.models import Alert, Outage
+    from app.slo import emit
+
+    initialize_database(isolated_database)
+    factory = sessionmaker(isolated_database)
+    cfg = config()
+    t = now()
+    calls = []
+
+    def receiver(_, body, headers, cfg):
+        calls.append(json.loads(body))
+        return (503, None) if len(calls) == 1 else (202, None)
+
+    with factory.begin() as db:
+        db.add(channel(cfg, "pagerduty"))
+        a = Alert(service="orders", objective="availability", rates=[20] * 4, started=t)
+        db.add(a)
+        emit(db, a, "open", t)
+    notify.cycle(factory, cfg, t, receiver)
+    with factory.begin() as db:
+        a = db.scalar(select(Alert))
+        g = Outage(
+            started=t,
+            origin="orders",
+            ranked=False,
+            members=[
+                dict(key=f"alert:{a.id}", service="orders", objective="availability"),
+                dict(key="incident:1", service="other"),
+            ],
+        )
+        db.add(g)
+        emit(db, g, "open", t)
+        a.outage_id = g.id
+        a.resolved = t
+        emit(db, a, "resolve", t)
+        g.resolved = t
+        emit(db, g, "resolve", t)
+    notify.cycle(factory, cfg, t, receiver)
+    assert len(calls) == 1
+    notify.cycle(
+        sessionmaker(isolated_database), cfg, t + timedelta(seconds=5), receiver
+    )
+    assert len({p["dedup_key"] for p in calls}) == 1
+    assert [p["event_action"] for p in calls] == [
+        "trigger",
+        "trigger",
+        "trigger",
+        "resolve",
+    ]

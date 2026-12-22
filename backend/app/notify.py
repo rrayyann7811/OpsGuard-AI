@@ -11,13 +11,13 @@ from typing import Literal
 from cryptography.fernet import Fernet
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
-from sqlalchemy import select, update
+from sqlalchemy import select, update, or_, and_
 from sqlalchemy.orm import aliased
 
 from app import notify_http
 from app.accounts import audit
 from app.database import get_db, lock_write
-from app.models import Channel, Delivery, Notification, now
+from app.models import Alert, Channel, Delivery, Notification, Outage, now
 from app.service_catalog import ServiceName
 
 router = APIRouter(prefix="/api/admin")
@@ -186,6 +186,7 @@ def history(request: Request, db=Depends(get_db)):
         "deliveries": [
             dict(
                 notification_id=n.id,
+                page_key=d.page_key,
                 channel_id=d.channel_id,
                 kind=n.kind,
                 entity_id=n.entity_id,
@@ -227,6 +228,74 @@ def previous(n, c):
     )
 
 
+def opening(db, c, kind, entity_id):
+    return db.scalar(
+        select(Delivery)
+        .join(Notification)
+        .where(
+            Delivery.channel_id == c.id,
+            Notification.kind == kind,
+            Notification.entity_id == entity_id,
+            Notification.action == "open",
+        )
+        .order_by(Delivery.notification_id)
+    )
+
+
+def member_ids(n):
+    return [
+        int(m["key"].split(":")[1])
+        for m in n.payload["members"]
+        if m.get("key", "").startswith("alert:")
+    ]
+
+
+def page_owner(db, c, n):
+    """Return the original trigger key when an outage takes over a page."""
+    ids = member_ids(n)
+    if not ids:
+        return None
+    row = db.execute(
+        select(Delivery, Notification.entity_id)
+        .join(Notification)
+        .where(
+            Delivery.channel_id == c.id,
+            Notification.kind == "alert",
+            Notification.action == "open",
+            Notification.entity_id.in_(ids),
+        )
+        .order_by(Delivery.notification_id)
+    ).first()
+    return (row[0].page_key or f"alert:{row[1]}") if row else None
+
+
+def folded(db, c, n):
+    alert = db.get(Alert, n.entity_id)
+    if not alert or not alert.outage_id:
+        return False
+    parent = opening(db, c, "outage", alert.outage_id)
+    if parent:
+        return True
+    # Alert and outage are committed together. Outbox IDs normally put
+    # the alert first, so check the opening snapshot before routing it.
+    group = db.scalar(
+        select(Notification)
+        .where(
+            Notification.kind == "outage",
+            Notification.entity_id == alert.outage_id,
+            Notification.action == "open",
+        )
+        .order_by(Notification.id)
+    )
+    return bool(
+        group
+        and group.routed_at is None
+        and c.enabled
+        and c.created <= group.created
+        and matches(c.rules, group)
+    )
+
+
 def route(db, at, config):
     channels = db.scalars(select(Channel)).all()
     if not channels:
@@ -239,13 +308,18 @@ def route(db, at, config):
     ).all()
     for n in notes:
         for c in channels:
+            pd = c.kind == "pagerduty"
+            key = f"{n.kind}:{n.entity_id}" if pd else None
             if n.action == "open":
                 if not c.enabled or c.created > n.created or not matches(c.rules, n):
                     continue
+                if pd and n.kind == "outage":
+                    key = page_owner(db, c, n) or key
             else:
-                # Pin recipients for the episode so a rule edit cannot orphan a page.
-                if not db.scalar(previous(n, c).where(Notification.action == "open")):
+                first = opening(db, c, n.kind, n.entity_id)
+                if not first:
                     continue
+                key = first.page_key or key
                 if n.action == "update":
                     cutoff = n.created - timedelta(minutes=config.notify_update_minutes)
                     if db.scalar(
@@ -255,7 +329,44 @@ def route(db, at, config):
                         )
                     ):
                         continue
-            db.add(Delivery(channel_id=c.id, notification_id=n.id, next_at=at))
+            status = "pending"
+            if pd and n.kind == "alert" and folded(db, c, n):
+                if n.action != "resolve":
+                    continue
+                alert = db.get(Alert, n.entity_id)
+                group = db.get(Outage, alert.outage_id)
+                parent = opening(db, c, "outage", group.id)
+                if not parent or key == parent.page_key:
+                    continue
+                # Separate pages can predate a later bridge between services.
+                # They cannot be recalled. Close those keys only with the outage.
+                if group.resolved is None:
+                    status = "held"
+            if pd and n.kind == "outage" and n.action == "resolve":
+                ids = member_ids(n)
+                db.execute(
+                    update(Delivery)
+                    .where(
+                        Delivery.channel_id == c.id,
+                        Delivery.status == "held",
+                        Delivery.notification_id.in_(
+                            select(Notification.id).where(
+                                Notification.kind == "alert",
+                                Notification.entity_id.in_(ids),
+                            )
+                        ),
+                    )
+                    .values(status="pending", next_at=at)
+                )
+            db.add(
+                Delivery(
+                    channel_id=c.id,
+                    notification_id=n.id,
+                    next_at=at,
+                    page_key=key,
+                    status=status,
+                )
+            )
         n.routed_at = at
         db.flush()
 
@@ -284,7 +395,7 @@ def encode(value):
     return json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode()
 
 
-def message(c, n, config, at):
+def message(c, n, config, at, page_key=None):
     creds = decrypt(c, config)
     key = f"opsguard-{n.id}-{c.id}"
     headers = {"Idempotency-Key": key}
@@ -326,7 +437,7 @@ def message(c, n, config, at):
     elif c.kind == "pagerduty":
         payload = {
             "routing_key": creds["secret"],
-            "dedup_key": f"{n.kind}:{n.entity_id}",
+            "dedup_key": page_key or f"{n.kind}:{n.entity_id}",
             "event_action": "resolve" if n.action == "resolve" else "trigger",
         }
         if n.action != "resolve":
@@ -394,8 +505,13 @@ def due(at):
             old.channel_id == Delivery.channel_id,
             old.notification_id < Delivery.notification_id,
             old.status == "pending",
-            earlier.kind == Notification.kind,
-            earlier.entity_id == Notification.entity_id,
+            or_(
+                old.page_key == Delivery.page_key,
+                and_(
+                    earlier.kind == Notification.kind,
+                    earlier.entity_id == Notification.entity_id,
+                ),
+            ),
         )
         .correlate(Delivery, Notification)
         .exists()
@@ -452,7 +568,7 @@ def cycle(factory, config, at=None, transport=notify_http.post, stop=None):
             db.expunge_all()
         delay = 0
         try:
-            code, after = transport(*message(c, n, config, stamp), config)
+            code, after = transport(*message(c, n, config, stamp, d.page_key), config)
             error = None if 200 <= code < 300 else f"HTTP {code}"
             if code == 429:
                 delay = retry_after(after, stamp)

@@ -220,6 +220,7 @@ class Channel(Base):
 
 class Delivery(Base):
     __tablename__ = "notification_deliveries"
+    page_key: Mapped[str | None] = mapped_column(String(64))
     notification_id: Mapped[int] = mapped_column(ForeignKey("notifications_outbox.id"), primary_key=True)
     channel_id: Mapped[int] = mapped_column(ForeignKey("notification_channels.id"), primary_key=True)
     status: Mapped[str] = mapped_column(default="pending")
@@ -229,4 +230,5 @@ class Delivery(Base):
     error: Mapped[str | None]
     __table_args__ = (Index("ix_delivery_due", "status", "next_at"),)
 
+Index("ix_page_order", Delivery.channel_id, Delivery.page_key, Delivery.notification_id)
 Index("ix_outbox_entity", Notification.kind, Notification.entity_id, Notification.id)

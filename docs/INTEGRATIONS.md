@@ -140,7 +140,7 @@ of score. The order stays the same and the rollback note is suppressed.
 
 ## Notifications and inbound alerts
 
-Use the full backend with the migration at revision 0007. The hosted
+Use the full backend with the migrations through revision 0008. The hosted
 read-only application and public demo do not deliver or receive alerts.
 Use HTTPS at the edge. Restrict inbound routes to the intended senders.
 Keep the administration dashboard private. The Compose proxy forwards
@@ -194,9 +194,9 @@ both `/api/*` and `/v1/logs` to the backend.
   integration to the target service. Choose `pagerduty` and enter the
   routing key as `secret`. OpsGuard posts to
   `https://events.pagerduty.com/v2/enqueue`. Opens and updates use
-  `trigger`, closes use `resolve`. The same typed ID (`alert:42` or
-  `outage:42`) is the dedup_key throughout. The prefix prevents a collision
-  between equal numeric IDs in separate tables.
+  `trigger`, closes use `resolve`. The typed ID (`alert:42` or
+  `outage:42`) prevents collisions between separate tables. See **Delivery
+  history** for the persisted PagerDuty key.
 * **Generic webhook** — use kind `webhook`, an `endpoint` URL and an
   independent high-entropy `secret` shared with the receiver. For example,
   generate 32 random bytes encoded as hex. Use that literal string as
@@ -249,6 +249,26 @@ An independent delivery row per notification and channel records attempts,
 retry time, last error and terminal status. The single backend writer
 routes and drains these rows every two seconds. Never run another worker
 against that database.
+
+### PagerDuty handoff
+
+Under default rules each outage has one PagerDuty key per channel.
+When the alert and outage arrive together, only the outage pages. If an
+availability alert has already paged, its outage reuses the first alert
+key. The outage trigger updates that incident, including after retries or
+restart. Clearing one member does not send a resolve. The outage closes
+the shared key when all members resolve. Chat and generic receivers keep
+their individual alert and outage messages. Custom rules can exclude
+outages entirely, in which case matching alerts keep their own lifecycle.
+
+Standalone alerts still page immediately. Two previously separate pages
+can predate the incident that connects them. OpsGuard cannot retract
+either page. It uses the earliest key for the outage, adds no third page
+and holds any other already-paged member's resolve until outage closure.
+History labels these deferred resolves `held`. A later independent alert
+episode after resolution uses a new key, even on the same service.
+
+### Delivery guarantees
 
 Open and resolve bypass throttling. Updates are limited per entity and
 channel by `NOTIFY_UPDATE_MINUTES` (15, zero disables suppression).

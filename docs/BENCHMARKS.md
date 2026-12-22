@@ -1722,33 +1722,68 @@ groups from 3,573 events.
 
 ## Notification fan-out on test_b (batch-5000)
 
-Replay the same compressed burn windows, label-free detector, frozen
-predictions and gated outages as above. Each recording gets an empty
-SQLite database with one Slack, Teams and PagerDuty channel. The replay
-emits alert and outage transitions into `notifications_outbox` and runs
-the delivery router with the default 15-minute update limit. No requests
-leave the replay. Counts are routed deliveries, not acknowledgements
-from real vendors. No synthetic resolution is appended at recording end.
+We replayed the 100 recordings through SQLite outboxes with one Slack,
+Teams and PagerDuty channel each, using the compressed burn windows and
+30-second outage ticks above. Each tick routed only transitions available
+at that time, with the default 15-minute update limit. The replay counts
+distinct PagerDuty keys per run. It sends no requests to vendors.
+The before column counts the old default of one page per availability
+episode plus one per outage, reproduced on the same records.
 
-| Routed metric | 80 faults, total | Per fault | 20 baselines, total | Per baseline |
+| PagerDuty opens | Before | After | Before per run | After per run |
 |---|---:|---:|---:|---:|
-| PagerDuty pages (distinct opens) | 268 | 3.35 | 10 | 0.50 |
-| PagerDuty update triggers | 198 | 2.475 | 4 | 0.20 |
-| PagerDuty resolves | 182 | 2.275 | 7 | 0.35 |
-| Slack messages | 660 | 8.25 | 21 | 1.05 |
-| Teams messages | 660 | 8.25 | 21 | 1.05 |
-| Both chat channels together | 1,320 | 16.50 | 42 | 2.10 |
+| 80 faults | 268 | 115 | 3.35 | 1.4375 |
+| 20 baselines | 10 | 7 | 0.50 | 0.35 |
 
-All 80 faults and five of 20 baselines paged. Each chat channel received
-272 opens, 202 updates and 186 resolves on faults, and 10 opens, four
-updates and seven resolves on baselines. An alert and its encompassing
-outage have distinct IDs. Updates reuse the opening PagerDuty key, so
-they count as trigger requests but do not add distinct pages. Actual
-human paging depends on downstream policy. Synthetic load and short
-recordings limit extrapolation to production.
+On faults, 153 availability alerts joined 77 outages. The resulting
+115 pages represent those 77 outages and 38 independent alert episodes.
+The seven baseline pages represent three outages and four independent
+episodes. All 80 fault runs and five of 20 baselines paged. The reduction
+is 57.1% on faults and 30% on baselines. One page per outage still allows
+several pages during a recording.
+
+**Flapping.** For each service and objective within a recording, count
+one flap when a new episode opens within 15 minutes (inclusive) of the
+previous resolution. We observed 40 flaps across 31 fault runs and one
+flap in one baseline, all availability. This is measured before routing.
+We did not merge standalone flaps. Runs are short and synthetic, so we
+cannot observe reopenings beyond the end of each recording.
+
+| Routed metric | Faults, total | Per fault | Baselines, total | Per baseline |
+|---|---:|---:|---:|---:|
+| PagerDuty update triggers | 87 | 1.0875 | 3 | 0.15 |
+| PagerDuty resolves | 38 | 0.475 | 4 | 0.20 |
+| Slack messages | 682 | 8.525 | 22 | 1.10 |
+| Teams messages | 682 | 8.525 | 22 | 1.10 |
+| Both chat channels | 1,364 | 17.05 | 44 | 2.20 |
+
+Each chat channel received 272 opens, 224 updates and 186 resolves on
+faults, and 10 opens, five updates and seven resolves on baselines.
+These totals supersede the checkpoint replay (660 and 21), which did
+not evaluate outage updates on ticks with only alert changes. Chat
+routing rules are unchanged. No resolution is synthesized at the end of
+a recording. Actual human paging depends on downstream policy.
 
 Use the rank output from the SLO replay above and run
 `TZ=UTC PYTHONPATH=backend:. backend/.venv/bin/python scripts/notify_replay.py /tmp/slo-ranks.jsonl`.
 The feasibility replay (`bash benchmarks/feasibility/run.sh --skip-load`)
 accepted 3,573/3,573 events with 118 groups and 0.9930 grouping accuracy
 both before and after the ingestion changes.
+
+### Five-minute receiver failure
+
+Run `PYTHONPATH=backend backend/.venv/bin/python scripts/notify_recovery.py`
+from the repository root. The fixture uses a disposable SQLite database
+and a real local TCP port bound without a listener for 300 seconds. It
+routes a standalone availability alert and a separate outage, each with
+an open, update and resolve, to all four channel formats. The PagerDuty
+endpoint is replaced by the local receiver for this test.
+
+The first poll left eight failed opens pending with 16 dependent
+messages queued. After the listener recovered, all 24 requests arrived
+with 24 distinct idempotency keys. Four PagerDuty triggers (two opens
+and two updates) used two keys and each of the two resolves matched its
+trigger. Reopening the database and polling again sent nothing. The
+checkpoint drill took 354.1 seconds including backoff. This tests
+connection failure and recovery, not a crash after downstream acceptance
+before local commit. Receivers must deduplicate ambiguous retries.

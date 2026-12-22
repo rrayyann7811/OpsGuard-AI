@@ -23,6 +23,7 @@ type Channel = {
 };
 type Delivery = {
   notification_id: number;
+  page_key: string | null;
   channel_id: number;
   kind: string;
   entity_id: number;
@@ -158,6 +159,12 @@ function ChannelForm({ channel }: { channel?: Channel }) {
           </label>
         )}
       </div>
+      {kind === 'pagerduty' && (
+        <p className="account-row">
+          Outages use one PagerDuty key. An alert that paged first keeps its key until the outage
+          resolves. Standalone availability alerts page independently.
+        </p>
+      )}
       {rules.map((r, i) => (
         <div key={i} className="account-row">
           <strong>Rule {i + 1}</strong>
@@ -239,10 +246,15 @@ export function Notifications() {
             </span>
             <span>
               {d.status} · {d.attempts} attempts
+              {d.page_key && <small> · PagerDuty key {d.page_key}</small>}
             </span>
             <small>
               {d.last_error}
-              {d.status === 'pending' ? ' · Due ' + d.next_at : d.sent_at}
+              {d.status === 'held'
+                ? 'Waiting for outage resolution'
+                : d.status === 'pending'
+                  ? ' · Due ' + d.next_at
+                  : d.sent_at}
             </small>
           </div>
         ))}

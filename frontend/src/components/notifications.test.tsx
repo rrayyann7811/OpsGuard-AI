@@ -24,6 +24,7 @@ it('renders masked channels, edits routes and queues a test without reposting se
         deliveries: [
           {
             notification_id: 15,
+            page_key: 'alert:5',
             channel_id: 7,
             action: 'open',
             status: 'dead',
@@ -40,6 +41,7 @@ it('renders masked channels, edits routes and queues a test without reposting se
   try {
     await act(async () => root.render(<Notifications />));
     expect(host.textContent).toContain('HTTP 500');
+    expect(host.textContent).toContain('PagerDuty key alert:5');
     const form = host.querySelector('form')!;
     expect(form.querySelector<HTMLInputElement>('input[type=password]')!.placeholder).toContain(
       'abcd',
