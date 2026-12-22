@@ -4,7 +4,8 @@
         X-Frame-Options DENY
         Referrer-Policy same-origin
     }
-    handle /api/* {
+    @backend path /api/* /v1/logs
+    handle @backend {
         reverse_proxy backend:8000 {
             header_up X-Forwarded-For {remote_host}
         }

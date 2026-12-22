@@ -12,12 +12,13 @@ from app.incidents import signature
 from app.database import Base, build_engine
 from app.models import Incident, Alert, Outage, Service
 from app.observations import load, detect, request_windows
-from app.slo import Targets, signals, paging, reconcile
+from app.slo import recovered, Targets, signals, paging, reconcile, emit
 
 config = Settings(
     _env_file=None,
     slo_windows=(30, 10, 60, 20),
     slo_min_requests=100,
+    slo_resolve_hold_seconds=30,
     outage_window_seconds=120,
 )
 targets = Targets(availability=99.9, latency_ms=500, latency_target=99)
@@ -36,9 +37,12 @@ def stamp(value):
     return utc(t.timestamp()) if t.tzinfo else t
 
 
-def replay(events, metrics, rank):
+def replay(events, metrics, rank, observe=None, on_tick=None, *, hold_seconds=None):
+    if hold_seconds is None:
+        hold_seconds = config.slo_resolve_hold_seconds
     rows = defaultdict(list)
     pages = []
+    changes = []
     for row, t in request_windows(events, metrics):
         service = row["service_name"]
         row["timestamp"] = utc(t)
@@ -49,17 +53,20 @@ def replay(events, metrics, rank):
             at = w.timestamp + timedelta(seconds=10)
             for key, rates in signals(windows, targets, at, config):
                 if key in active:
-                    if not paging(rates, 0.8):
-                        active.pop(key).resolved = at
+                    if recovered(active[key], rates, at, hold_seconds):
+                        changes.append((at, active.pop(key), "resolve", rates))
+                    elif rates != active[key].rates:
+                        changes.append((at, active[key], "update", rates))
+                        active[key].rates = rates
                 elif paging(rates):
                     pages.append(
                         Alert(started=at, service=service, objective=key, rates=rates)
                     )
                     active[key] = pages[-1]
+                    changes.append((at, pages[-1], "open", rates))
     engine = build_engine("sqlite:///:memory:")
     Base.metadata.create_all(engine)
     with Session(engine) as db:
-        db.add_all(pages)
         for s, deps in graph.items():
             db.add(Service(name=s, display_name=s, depends_on=deps))
         incidents = {}
@@ -95,18 +102,39 @@ def replay(events, metrics, rank):
         starts = list(incidents.values()) + [a.started for a in pages]
         services = {s for s, _, _ in incidents} | {a.service for a in pages}
         if starts:
-            # Evaluate at the first 30-second tick after each start, in run time.
+            # Only route transitions visible at this recording tick. A future
+            # outage must not suppress an earlier standalone page retroactively.
             first = min(starts)
             interval = timedelta(seconds=30)
-            ticks = sorted({max(1, -((first - t) // interval)) for t in starts})
-            for tick in ticks:
+
+            def tick_for(t):
+                return max(1, -((first - t) // interval))
+
+            batches = defaultdict(list)
+            for change in sorted(changes, key=lambda x: x[0]):
+                batches[tick_for(change[0])].append(change)
+            ticks = {tick_for(t) for t in starts} | set(batches)
+            for tick in sorted(ticks):
+                for at, page, action, rates in batches[tick]:
+                    if action == "open":
+                        db.add(page)
+                    if action == "resolve":
+                        page.resolved = at
+                    page.rates = rates
+                    emit(db, page, action, at)
+                when = first + interval * tick
+                db.flush()
                 reconcile(
                     db,
                     config,
-                    first + interval * tick,
+                    when,
                     lambda *_: {"services": [{"service_name": rank}]} if rank else None,
                 )
                 db.flush()
+                if on_tick:
+                    on_tick(db, when)
+        if observe:
+            observe(db)
         groups = list(db.scalars(select(Outage).order_by(Outage.started)))
         return (
             sorted(a.started for a in pages),

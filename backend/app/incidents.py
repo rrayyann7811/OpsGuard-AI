@@ -239,8 +239,17 @@ def write_batch(factory, grouping, settings, batch):
                 db.add(RegisteredService(name=name, display_name=name))
                 known.add(name)
             row, record = store_event(db, grouping, settings, event, received, active)
+            if row is None:
+                # A recovery without retained firing evidence cannot create an incident.
+                results.append({"duplicate": True, "ignored": True})
+                continue
             prior[event_id] = row.id
-            history.append(record)
+            if getattr(event, "_alertmanager", False):
+                # A recovery later in this same batch can look up its firing event.
+                db.add(record)
+                db.flush()
+            else:
+                history.append(record)
             results.append({"duplicate": False, "incident": incident_json(row)})
         db.add_all(history)
     return results
@@ -282,6 +291,18 @@ def store_event(db, grouping, settings, event, received, active):
     # Queries and fragments are never part of the route evidence.
     if evidence["endpoint"]:
         evidence["endpoint"] = evidence["endpoint"].split("?", 1)[0].split("#", 1)[0]
+    # Only the authenticated adapter can attach a recovery to a prior event.
+    firing_id = getattr(event, "_firing_id", None)
+    if firing_id:
+        parent = db.scalar(select(IncidentEvent.incident_id).where(IncidentEvent.event_id == firing_id))
+        if not parent:
+            return None, None
+        row = db.get(Incident, parent)
+        return row, IncidentEvent(
+            event_id=str(event.event_id), incident_id=row.id,
+            timestamp=event.timestamp.astimezone(timezone.utc).replace(tzinfo=None),
+            error_type=evidence["error_type"], message=evidence["error_message"], evidence=evidence,
+        )
     if settings.grouping_mode == "legacy":
         sig, template = signature(evidence), None
     else:

@@ -4,6 +4,7 @@ import { useAccount } from '@/components/session';
 import { usePolling } from '@/components/monitoring-provider';
 import { sessionFetch, sessionHeaders } from '@/lib/session';
 import { apiUrl } from '@/lib/health';
+import { Notifications } from '@/components/notifications';
 import { Panel } from '@/components/ui';
 type User = { email: string; enabled: boolean; role: string };
 type Entry = { id: number; actor: string; action: string; target: string; at: string };
@@ -56,6 +57,7 @@ function Controls({ email }: { email: string }) {
       <p role="status">
         {users.error || audit.error || settings.error || services.error || message}
       </p>
+      <Notifications />
       <Panel title="Accounts" description="Changing access ends this user’s current sessions.">
         <form className="account-row" onSubmit={submit('admin/users', 'POST')}>
           <input

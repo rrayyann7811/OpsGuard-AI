@@ -121,6 +121,16 @@ def paging(rates, factor=1):
     )
 
 
+def recovered(alert, rates, at, hold_seconds):
+    """Any renewed burn cancels the current recovery interval."""
+    if paging(rates, 0.8):
+        alert.recovering_since = None
+        return False
+    if alert.recovering_since is None:
+        alert.recovering_since = at
+    return (at - alert.recovering_since).total_seconds() >= hold_seconds
+
+
 def samples(db, slo, at, seconds):
     return db.scalars(
         select(RequestMetric).where(
@@ -156,15 +166,22 @@ def outages(db=Depends(get_db)):
     return dict(items=db.scalars(select(Outage).order_by(Outage.started.desc())).all())
 
 
-def emit(db, row, action):
+def emit(db, row, action, at=None):
     db.flush()
     payload = jsonable_encoder(row)
+    if isinstance(row, Outage):
+        for member in payload["members"]:
+            if member["key"].startswith("alert:"):
+                alert = db.get(Alert, int(member["key"].split(":")[1]))
+                if alert:
+                    member["rates"] = alert.rates
     payload["state"] = (
         "resolved" if row.resolved else "firing" if isinstance(row, Alert) else "open"
     )
     db.add(
         Notification(
             kind="alert" if isinstance(row, Alert) else "outage",
+            created=at or now(),
             entity_id=row.id,
             action=action,
             payload=payload,
@@ -217,14 +234,14 @@ def evaluate(factory, config, at=None):
                             service=slo.service, objective=key, started=at, rates=rates
                         )
                         db.add(alert)
-                        emit(db, alert, "open")
-                elif not paging(rates, 0.8):
+                        emit(db, alert, "open", at)
+                elif recovered(alert, rates, at, config.slo_resolve_hold_seconds):
                     alert.resolved = at
                     alert.rates = rates
-                    emit(db, alert, "resolve")
+                    emit(db, alert, "resolve", at)
                 elif rates != alert.rates:
                     alert.rates = rates
-                    emit(db, alert, "update")
+                    emit(db, alert, "update", at)
         reconcile(db, config, at, lambda row: predictions.get(row.id))
 
 
@@ -307,12 +324,12 @@ def reconcile(db, config, at, predictor):
         group.resolved = None
         if fresh:
             db.add(group)
-        emit(db, group, "open" if fresh else "update")
+        emit(db, group, "open" if fresh else "update", at)
         for _, row in additions:
             row.outage_id = group.id
         if all(m["status"] == "RESOLVED" for m in timeline):
             group.resolved = at
-            emit(db, group, "resolve")
+            emit(db, group, "resolve", at)
 
     # Expand through affected services only. Revisit earlier candidates when
     # a later bridge joins, without traversing any unaffected intermediate.
