@@ -15,6 +15,14 @@ export type Change = {
   source: string;
 };
 export type Incident = {
+  candidate_services?: string[];
+  feedback?: {
+    root_cause_service: string;
+    category: string;
+    resolution: string;
+    indexed: boolean;
+    exported: boolean;
+  };
   suspect_changes?: (Change & {
     score: number;
     label: 'likely' | 'possible';

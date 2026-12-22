@@ -1472,3 +1472,37 @@ at 99.3%. The redaction audit again counted zero IP, 666 username-like and
 two hostname matches. Throughput was 1,727.7 and 1,646.8 events/s and p95
 was 3.48 and 3.90 ms. These numbers cover asynchronous incident ingestion,
 not the cost of computing suspect scores on reads.
+
+### Category guard on the same 7100 runs
+
+Replaying the frozen event windows and verifying saved service ranks
+with `PYTHONPATH=backend backend/.venv/bin/python datagen/replay_categories.py datasets/generated/balanced-changes-7100`
+gave the following counts. A network, hardware or capacity prediction
+at probability ≥0.60 caps the label at possible without changing order.
+
+| Runs | Original | Guarded |
+|---|---|---|
+| Harmless deploy likely on any incident | 10/10 | 9/10 |
+| Harmless deploy likely on first affected incident | 6/10 | 6/10 |
+| Harmless deploy eligible for rollback note | 6/10 | 5/10 |
+| Real deploy likely and first | 10/10 | 9/10 |
+
+The guard lost one true match while removing one false alarm. It did
+not improve the first-incident false positive count. This small replay
+uses the existing uncalibrated classifier and provides no evidence that
+automatic rollback would be safe.
+
+### Resolution feedback and retrieval
+
+Ran the hybrid postmortem_eval.py benchmark before and after adding
+resolved documents and excluding the originating incident in incident
+search. The frozen corpus has 51 held-out queries.
+
+| Held-out measure | Before | After |
+|---|---:|---:|
+| Precision@3 | 33.33% | 33.33% |
+| Recall@3 | 4.68% | 4.68% |
+
+This checks for regression on the existing corpus. It does not estimate
+the benefit of accumulating real feedback. An in-memory Qdrant test
+checks that a resolved document is searchable and can be excluded by ID.

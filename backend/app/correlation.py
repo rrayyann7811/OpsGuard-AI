@@ -74,7 +74,17 @@ def error_counts(db, changes):
     return counts
 
 
-def score_change(incident, change, ranked, errors):
+def suspect_label(points, prediction):
+    if (
+        prediction
+        and prediction.get("category") in {"network", "hardware", "capacity"}
+        and prediction.get("confidence", 0) >= 0.6
+    ):
+        return "possible"
+    return "likely" if points >= 70 else "possible"
+
+
+def score_change(incident, change, ranked, errors, prediction=None):
     age = (incident.first_seen - change.timestamp).total_seconds() / 60
     points = 50 if age <= 15 else 25 if age <= 30 else 10
     if incident.service_name == change.service:
@@ -86,7 +96,7 @@ def score_change(incident, change, ranked, errors):
     return dict(
         serialize(change),
         score=max(0, points),
-        label="likely" if points >= 70 else "possible",
+        label=suspect_label(points, prediction),
         service_rank=rank,
         prior_errors=errors,
     )
@@ -136,7 +146,9 @@ def suspect_map(db, incidents, minutes, *, enabled=False, predictions=None):
             predictions[i.id] if predictions is not None else prediction(db, i, enabled)
         )
         ranked = [r["service_name"] for r in (pred or {}).get("services", [])[:3]]
-        items = [score_change(i, c, ranked, counts.get(c.id, 0)) for c in candidates]
+        items = [
+            score_change(i, c, ranked, counts.get(c.id, 0), pred) for c in candidates
+        ]
         result[i.id] = sorted(items, key=lambda item: -item["score"])
     return result
 

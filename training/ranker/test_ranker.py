@@ -62,3 +62,29 @@ def test_change_age_is_per_service_and_observable(tmp_path):
     assert rows["api"]["minutes_since_last_change"] == 0.5
     assert rows["db"]["minutes_since_last_change"] == -1
     assert change_minutes(tmp_path, None) == {}
+
+
+def test_feedback_manifest_and_event_only_candidates(tmp_path):
+    import json
+    import pytest
+    from uuid import uuid4
+    from training.ranker.train import feedback_cases, observations
+
+    uid = str(uuid4())
+    directory = tmp_path / "feedback" / uid
+    directory.mkdir(parents=True)
+    label = dict(run_id=uid, source="feedback", root_cause_service="orders")
+    (directory / "labels.json").write_text(json.dumps(label))
+    (directory / "candidates.json").write_text(json.dumps(["user", "orders"]))
+    base = dict(train=["train"], validation=["val"], test=["a"], test_b=["b"])
+    (tmp_path / "splits-v3.json").write_text(json.dumps(base))
+    target = tmp_path / "splits-feedback.json"
+    extra = dict(base, train=["train", uid])
+    target.write_text(json.dumps(extra))
+    assert list(feedback_cases(tmp_path)) == [(directory, label)]
+    events = [dict(service_name="user", timestamp=1, error_type="Bad", http_status=502, metadata={})]
+    assert set(observations(events, [], None, [], [], directory)) == {"user", "orders"}
+    for part in ("validation", "test", "test_b"):
+        target.write_text(json.dumps(extra | {part: [uid]}))
+        with pytest.raises(ValueError):
+            list(feedback_cases(tmp_path))

@@ -178,7 +178,7 @@ class InvestigationManager:
                 matches=[]
                 for attempt in range(2):
                     try:
-                        matches=await asyncio.to_thread(self.knowledge.search,query,top_k=3,service=incident['service_name'])
+                        matches=await asyncio.to_thread(self.knowledge.search,query,top_k=3,service=incident['service_name'],exclude_id='resolved-'+incident['id'])
                         break
                     except Exception:
                         if attempt==0: await asyncio.sleep(.05)

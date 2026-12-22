@@ -13,7 +13,10 @@ from sqlalchemy import select, func, or_
 from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.database import get_db
-from app.correlation import suspects, suspect_map, prediction
+from app.correlation import suspects, suspect_map
+from app import feedback as learning
+from app.postmortem import draft
+from fastapi.responses import PlainTextResponse
 from app.models import Incident, IncidentEvent, Service as RegisteredService, now
 from app.service_catalog import ServiceName, V1Service
 from app.service_registry import ServiceUpdate, service_config
@@ -345,8 +348,14 @@ def detail(incident_id: UUID, db: Session = Depends(get_db)):
     row = find(db, incident_id)
     result = incident_json(row)
     settings = get_settings()
-    pred = prediction(db, row, settings.root_cause_ranker_enabled)
-    result["suspect_changes"] = suspects(db, row, settings.change_lookback_minutes, predictions={row.id: pred})
+    saved = db.get(learning.InvestigationFeedback, row.id)
+    if saved:
+        pred, changes = saved.prediction, saved.suspects
+        result["feedback"] = learning.feedback_json(saved)
+    else:
+        pred, changes = learning.snapshot(db, row, settings)
+    result["candidate_services"] = sorted(learning.candidate_services(db, row))
+    result["suspect_changes"] = changes
     if settings.root_cause_ranker_enabled:
         result["root_cause_prediction"] = pred
     return {"incident": result}
@@ -364,19 +373,57 @@ def event_history(incident_id: UUID, page: int = Query(1, ge=1), page_size: int 
 class StatusInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     status: Status
+    feedback: learning.FeedbackInput | None = None
 
 
 @router.patch("/incidents/{incident_id}/status", dependencies=[Depends(management_auth)])
-def change_status(incident_id: UUID, body: StatusInput, db: Session = Depends(get_db)):
+def change_status(incident_id: UUID, body: StatusInput, request: Request, db: Session = Depends(get_db)):
     row = find(db, incident_id)
     allowed = {"OPEN": {"INVESTIGATING"}, "INVESTIGATING": {"RESOLVED", "OPEN"}, "RESOLVED": {"OPEN"}}
     if body.status != row.status and body.status not in allowed[row.status]:
         raise HTTPException(409, "Invalid incident status transition")
+    if body.feedback and body.status != "RESOLVED":
+        raise HTTPException(422, "Only resolved incidents accept feedback")
+    if body.status != row.status:
+        row.updated_at = now()
     row.status = body.status
-    row.updated_at = now()
     # last_received_at remains unchanged on status edits.
-    db.commit()
+    if body.feedback:
+        learning.save(db, row, body.feedback, get_settings(), request.app.state.knowledge)
+    else:
+        db.commit()
     return detail(incident_id, db)
+
+
+@router.post("/incidents/{incident_id}/feedback", dependencies=[Depends(management_auth)])
+def submit_feedback(incident_id: UUID, body: learning.FeedbackInput, request: Request, db: Session = Depends(get_db)):
+    row = find(db, incident_id)
+    if row.status != "RESOLVED":
+        raise HTTPException(409, "Resolve the incident first")
+    saved = learning.save(db, row, body, get_settings(), request.app.state.knowledge)
+    return {"feedback": learning.feedback_json(saved)}
+
+
+@router.post("/incidents/{incident_id}/feedback/retry", dependencies=[Depends(management_auth)])
+def retry_feedback(incident_id: UUID, request: Request, db: Session = Depends(get_db)):
+    row = find(db, incident_id)
+    saved = db.get(learning.InvestigationFeedback, row.id)
+    if not saved or row.status != "RESOLVED":
+        raise HTTPException(409, "Resolved feedback required")
+    learning.publish(db, row, saved, get_settings(), request.app.state.knowledge)
+    return {"feedback": learning.feedback_json(saved)}
+
+
+@router.get("/feedback/summary")
+def feedback_summary(db: Session = Depends(get_db)):
+    return learning.summary(db)
+
+
+@router.get("/incidents/{incident_id}/postmortem.md", response_class=PlainTextResponse)
+def postmortem(incident_id: UUID, db: Session = Depends(get_db)):
+    return PlainTextResponse(draft(db, find(db, incident_id), get_settings()), media_type="text/markdown",
+        headers={"Content-Disposition": f'attachment; filename="postmortem-{incident_id}.md"',
+                 "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"})
 
 
 @router.patch("/services/{name}", dependencies=[Depends(management_auth)])

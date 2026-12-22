@@ -84,3 +84,22 @@ def github_identity(service, kind, sha, version):
     import json
     identity = ("commit", sha.lower()) if sha else ("release", version)
     return hashlib.sha256(json.dumps([service, kind, *identity]).encode()).hexdigest()
+
+
+class InvestigationFeedback(Base):
+    __tablename__ = "investigation_feedback"
+    incident_id: Mapped[str] = mapped_column(ForeignKey("incidents.id"), primary_key=True)
+    resolved_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+    root_cause_service: Mapped[str] = mapped_column(String(63))
+    category: Mapped[str] = mapped_column(String(24))
+    resolution: Mapped[str] = mapped_column(Text)
+    prediction_rating: Mapped[str | None] = mapped_column(String(12))
+    change_cause: Mapped[str] = mapped_column(String(4))
+    change_id: Mapped[int | None] = mapped_column(ForeignKey("changes.id"))
+    notes: Mapped[str] = mapped_column(Text)
+    action_items: Mapped[list] = mapped_column(JSON)
+    prediction: Mapped[dict | None] = mapped_column(JSON)
+    suspects: Mapped[list] = mapped_column(JSON)
+    candidates: Mapped[list] = mapped_column(JSON)
+    indexed: Mapped[bool] = mapped_column(default=False)
+    exported: Mapped[bool] = mapped_column(default=False)

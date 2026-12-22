@@ -97,23 +97,28 @@ def load_bundle():
     return joblib.load(Path(__file__).resolve().parents[2] / "models/root-cause.joblib")
 
 
+def candidate_services(db, incident):
+    from sqlalchemy import select
+    from app.models import Service
+    from app.service_catalog import DEMO_NAMES
+
+    if incident.service_name in DEMO_NAMES:
+        return set(DEMO_NAMES)
+    services = set(db.scalars(select(Service.name).where(Service.name.not_in(DEMO_NAMES))))
+    services.add(incident.service_name)
+    return services
+
+
 def incident_prediction(db, incident):
     """Use only available incident events. No complete request telemetry in this API."""
     from datetime import timedelta
     from sqlalchemy import select
-    from app.models import IncidentEvent, Incident, Service
-    from app.service_catalog import DEMO_NAMES
+    from app.models import IncidentEvent, Incident
     from app.correlation import recent
     from app.config import get_settings
 
     bundle = load_bundle()
-    if incident.service_name in DEMO_NAMES:
-        services = set(DEMO_NAMES)
-    else:
-        services = set(
-            db.scalars(select(Service.name).where(Service.name.not_in(DEMO_NAMES)))
-        )
-        services.add(incident.service_name)
+    services = candidate_services(db, incident)
     query = (
         select(IncidentEvent, Incident.service_name)
         .join(Incident, Incident.id == IncidentEvent.incident_id)

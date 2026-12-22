@@ -1,5 +1,6 @@
 'use client';
 import { isPublicDemo, isHostedApi } from '@/lib/runtime-mode';
+import { FeedbackPanel } from './feedback';
 import { InvestigationSummaryPanel } from './investigation-summary';
 import { InvestigationsPage } from './investigations-page';
 import { KnowledgePage } from './knowledge-page';
@@ -73,6 +74,7 @@ function Overview() {
         <SeverityChart />
         <InvestigationSummaryPanel />
       </div>
+      <FeedbackPanel />
       <div className="foundation-strip">
         <span className="foundation-icon">
           <Workflow size={22} />
