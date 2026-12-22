@@ -28,7 +28,42 @@ request = Request(
 )
 with urlopen(request, timeout=15) as response:
     uid = json.load(response)["incident"]["id"]
-with urlopen("http://127.0.0.1:8000/api/incidents/" + uid, timeout=10) as response:
+from http.cookiejar import CookieJar
+from urllib.request import build_opener, HTTPCookieProcessor
+from urllib.error import HTTPError
+
+origin = "https://localhost"
+browser = build_opener(HTTPCookieProcessor(CookieJar()))
+url = origin + "/api/incidents/" + uid
+try:
+    browser.open(url, timeout=10)
+except HTTPError as exc:
+    assert exc.code == 401
+else:
+    raise AssertionError("Anonymous incident read")
+
+
+def action(name, body, token):
+    req = Request(
+        origin + "/api/auth/" + name,
+        data=json.dumps(body).encode(),
+        headers={
+            "Content-Type": "application/json",
+            "X-CSRF-Token": token,
+            "X-Forwarded-For": "192.0.2.99",
+        },
+    )
+    with browser.open(req, timeout=10) as response:
+        return json.load(response)
+
+
+session = action(
+    "login",
+    dict(email="smoke@example.org", password=os.environ["SMOKE_PASSWORD"]),
+    "login",
+)
+with browser.open(url, timeout=10) as response:
     incident = json.load(response)["incident"]
     assert incident["id"] == uid and incident["error_type"] == "ComposeProbe"
+action("logout", {}, session["csrf"])
 print("Verified stored incident", uid)

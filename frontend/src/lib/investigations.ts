@@ -1,3 +1,4 @@
+import { sessionFetch, sessionHeaders } from './session';
 import { isPublicDemo, isHostedApi } from './runtime-mode';
 import { apiUrl } from './health';
 export type AgentConfiguration = {
@@ -71,19 +72,14 @@ export type InvestigationSummary = {
   cancelled: number;
   average_duration_ms: number | null;
 };
-export async function investigationAction(
-  path: string,
-  token: string,
-  body: object,
-  signal: AbortSignal,
-) {
+export async function investigationAction(path: string, body: object, signal: AbortSignal) {
   if (isPublicDemo || isHostedApi)
     throw new Error(
       'Investigation actions are disabled in public demonstration and hosted read-only modes.',
     );
-  const response = await fetch(apiUrl + path, {
+  const response = await sessionFetch(apiUrl + path, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    headers: sessionHeaders(),
     body: JSON.stringify(body),
     signal: AbortSignal.any([signal, AbortSignal.timeout(12000)]),
     cache: 'no-store',
@@ -91,7 +87,7 @@ export async function investigationAction(
   if (!response.ok)
     throw new Error(
       response.status === 401
-        ? 'Agent authentication failed. Check the dedicated local agent token.'
+        ? 'Session expired. Sign in again.'
         : response.status === 409
           ? 'An investigation is already active or the action conflicts with its state.'
           : response.status === 503

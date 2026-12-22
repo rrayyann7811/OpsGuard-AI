@@ -1,3 +1,4 @@
+import { sessionFetch } from './session';
 import { isPublicDemo, isHostedApi } from './runtime-mode';
 export const apiUrl = (process.env.NEXT_PUBLIC_API_URL || '').replace(/\/$/, '');
 export type Health = {
@@ -10,7 +11,7 @@ export type Health = {
 };
 export async function fetchHealth(signal?: AbortSignal): Promise<Health> {
   if (isPublicDemo) throw new Error('Public demonstration: no backend is connected.');
-  const response = await fetch(`${apiUrl}/api/health`, {
+  const response = await sessionFetch(`${apiUrl}/api/health`, {
     signal: signal
       ? AbortSignal.any([signal, AbortSignal.timeout(5000)])
       : AbortSignal.timeout(5000),

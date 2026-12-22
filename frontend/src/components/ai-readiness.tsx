@@ -130,10 +130,8 @@ function LocalAIReadinessPanel() {
                 </dd>
               </div>
               <div>
-                <dt>Local action token</dt>
-                <dd>
-                  {data.action_token_configured ? 'Configured; value hidden' : 'Not configured'}
-                </dd>
+                <dt>Action access</dt>
+                <dd>Responder or admin session required</dd>
               </div>
               <div>
                 <dt>Ollama connection</dt>

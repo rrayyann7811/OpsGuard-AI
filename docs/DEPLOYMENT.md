@@ -18,9 +18,11 @@ umask 077
 test ! -e .env && for key in POSTGRES_PASSWORD REDACTION_SALT INCIDENT_WEBHOOK_TOKEN; do
   printf '%s=%s\n' "$key" "$(openssl rand -hex 32)"
 done > .env
-docker compose up -d --build --wait
-docker compose ps
-curl -fsS http://127.0.0.1:3000/api/health
+# Replace this hostname with your DNS name.
+echo DOMAIN=ops.example.org >> .env
+docker compose --profile proxy up -d --build --wait
+docker compose --profile proxy ps
+docker compose exec backend python -m app.users_cli create owner@example.org --role admin
 ```
 
 The three variables in `.env.example` with empty values are mandatory.
@@ -31,23 +33,111 @@ on a new volume. Changing the file alone cannot rotate an existing role.
 Use the database administrator socket and `\password opsguard` in psql,
 then update the file and recreate the API container.
 
-Open http://127.0.0.1:3000 on the Docker host, or use an SSH tunnel.
-Next.js forwards /api requests to the backend. Direct API access binds
-to 127.0.0.1:8000. Postgres and Qdrant have no published ports.
-The API has unauthenticated read endpoints. Only expose the UI behind
-a trusted network or an authenticating TLS reverse proxy. Restrict
-webhook paths to authorized senders. The local-only management routes
-retain their development and loopback restrictions. Paid execution,
-fault injection and the trained ranker remain disabled.
+## HTTPS and accounts
 
-For all three sample services use
-`docker compose --profile demo up -d --build --wait`. They publish
-events and metrics internally. Without the profile their seeded
-monitor URLs are unavailable. Configure the service registry for your
-own workloads. To send one real smoke incident from a trusted host
-with Python 3 and the generated environment file, run
-`(set -a; . ./.env; python3 smoke.py)`. The check writes via the UI
-proxy and reads the returned incident ID directly from the API.
+Before first start, point the domain's A record (and AAAA if used) at
+the Docker host. Permit inbound TCP 80 and 443. The optional proxy profile
+runs Caddy, which redirects HTTP, obtains and renews certificates and
+keeps its data in named volumes. Use a bare hostname for DOMAIN. The
+localhost default uses a private CA for CI. For an existing TLS terminator
+omit the proxy profile, preserve Host and forward /api/* to 127.0.0.1:8000
+and everything else to 127.0.0.1:3000 on the same origin. Keep these
+loopback ports private. Production session cookies require HTTPS.
+
+Caddy must receive client connections directly. It replaces incoming
+X-Forwarded-For with the peer address. Uvicorn trusts proxy headers only
+from Caddy at 172.29.231.2. Compose reserves that address outside the
+dynamic pool, including when the profile is off. On upgrade use
+`docker compose --profile proxy --profile demo down` without -v before
+starting again to recreate the network. If 172.29.231.0/24 overlaps your
+network, adjust the subnet, dynamic range and proxy_ip anchor together.
+For another proxy use a dedicated fixed proxy IP and set FORWARDED_ALLOW_IPS
+to that address alone. Strip incoming forwarding headers at the edge.
+Without that configuration clients behind another proxy share its IP quota.
+
+Run the create command interactively with your own email address.
+It prompts twice for a 12–256 character password. There is no public
+registration. For a native install run from backend/ with the same database
+configuration as the server and the virtual environment activated.
+
+```sh
+python -m app.users_cli create owner@example.org --role admin
+```
+
+For recovery, run these commands from deploy/ as needed.
+
+```sh
+docker compose exec backend python -m app.users_cli unlock owner@example.org
+docker compose exec backend python -m app.users_cli reset-password owner@example.org
+```
+
+Unlock clears the account counter and all its IP-specific delays while
+preserving active sessions. Password reset prompts twice, clears the same
+limits and revokes all sessions for that account. Neither operation changes
+roles, reactivates a disabled user or clears the shared source IP quota.
+Both write audit entries in the same transaction.
+
+Visit https://ops.example.org/login. Admins can create users, change roles,
+disable access, edit service monitors, override event/change retention and
+view the audit log in Administration. Changes to a user's role or access
+revoke that user's sessions. You cannot edit your own access. CLI events
+record the operating system username, which may be shared in a container.
+Restrict access to the Docker host and database backups. Restoring the
+database can restore unexpired sessions. Clear login_sessions before
+resuming traffic after a restore.
+
+Use both `--profile proxy --profile demo` to add sample publishers.
+Without demo, seeded sample monitor URLs are unavailable. Agent execution
+still requires an explicitly enabled backend and per-run consent.
+
+## Full API access contract
+
+AUTH_REQUIRED defaults to true and is fixed on in Compose. All reads,
+including /api/health, require login. Interactive OpenAPI routes are
+disabled. Only use AUTH_REQUIRED=false for isolated native development
+or disposable benchmarks. This exposes reads and retains the older
+loopback token checks for development actions. Production logs a startup
+warning if authentication is disabled. The Render app is separate.
+
+| Minimum role | Operations |
+| --- | --- |
+| Viewer | Read operational data, search knowledge and download postmortems |
+| Responder | Change status, submit or retry feedback, start and cancel investigations |
+| Admin | Update services, manage users and retention settings, review audit history, acknowledge a stopped runtime |
+
+POST /api/auth/login accepts JSON email and password and requires the
+X-CSRF-Token header with value `login`. This forces browser preflight
+for cross-origin requests. Production disallows cross-origin access.
+Passwords use Argon2id. Each IP gets 30 attempts and each normalized
+email gets 60 attempts per fixed 60-second window starting at first use.
+A failed password check delays only that email and IP combination for
+1, 2, 4, 8, 16, 32 and then 60 seconds. A successful login from that IP
+or 15 minutes without a failure resets its delay. Rejected requests
+return HTTP 429 with Retry-After in seconds and do not extend the delay.
+Counters persist across restarts. Shared networks share the IP quota and
+distributed traffic can reach the account quota. The daily cleanup removes
+expired entries.
+
+Login returns email, role and csrf, also available via
+GET /api/auth/me. Keep csrf in memory and send it in X-CSRF-Token on all
+session POST and PATCH requests, including POST /api/auth/logout.
+The HttpOnly, SameSite=Lax cookie expires after eight hours and is Secure
+in production. Logout deletes the server session. Event and batch ingestion,
+metrics, changes POST and the GitHub webhook still require their own bearer
+or signature. A session never authorizes these endpoints.
+
+Admin endpoints under /api/admin include GET and POST /users (email,
+password, role), PATCH /users (email, role, enabled), GET and PATCH
+/settings (event_retention_days and change_retention_days, each 1–36500)
+and GET /audit (100 newest entries, use ?before=ID to page backwards).
+Database overrides apply at the next scheduled cleanup or startup.
+
+GET /api/ops-health powers /ops-health. Times are mean seconds from
+incident creation to the first audited INVESTIGATING or RESOLVED transition,
+excluding missing transitions. Counts cover 30 UTC days including today.
+Noise uses lifetime occurrences per incident. Queue counters cover the
+current process. Accuracy is the fraction of reviewed top service
+predictions matching the confirmed service. Missing metrics are null.
 
 The backend image includes the CPU retrieval dependencies. Provision
 the pinned model once if semantic search is needed. For example,

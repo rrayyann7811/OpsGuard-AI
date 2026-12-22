@@ -120,18 +120,12 @@ it('does not offer paid action when Codex containment/configuration is unavailab
   expect(host.querySelector('form')).toBeNull();
   expect(calls.some((call) => call.options?.method === 'POST')).toBe(false);
 });
-it('requires explicit authorization and token, then clears credentials and exposes progress', async () => {
+it('requires explicit authorization with a session and exposes progress', async () => {
   await act(async () => root.render(<InvestigateAction incidentId="incident-id" />));
   await flush();
   const button = host.querySelector('button[type="submit"]') as HTMLButtonElement;
   expect(button.disabled).toBe(true);
-  const token = host.querySelector('input[type="password"]') as HTMLInputElement;
   await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
-      token,
-      'one-use-token',
-    );
-    token.dispatchEvent(new Event('input', { bubbles: true }));
     (host.querySelector('input[type="checkbox"]') as HTMLInputElement).click();
   });
   expect(button.disabled).toBe(false);
@@ -144,10 +138,9 @@ it('requires explicit authorization and token, then clears credentials and expos
   const request = calls.find((call) => call.options?.method === 'POST')!;
   expect(request.url).toContain('/api/incidents/incident-id/investigate');
   expect(JSON.parse(request.options!.body as string)).toEqual({ authorize_paid_execution: true });
-  expect((request.options!.headers as Record<string, string>).Authorization).toBe(
-    'Bearer one-use-token',
-  );
-  expect(token.value).toBe('');
+  expect(request.options!.headers).toHaveProperty('X-CSRF-Token');
+  expect(request.options!.headers).not.toHaveProperty('Authorization');
+  expect(host.querySelector('input[type=password]')).toBeNull();
   expect(host.textContent).toContain('Open investigation progress');
 });
 it('shows failed investigation without fabricating a report', async () => {
@@ -195,13 +188,7 @@ it('uses explicit local authorization and shows the configured model without pai
   expect(host.textContent).toContain('tiny:latest');
   expect(host.textContent).toContain('Authorize one Local AI Investigation');
   expect(host.textContent).not.toContain('paid API usage');
-  const token = host.querySelector('input[type="password"]') as HTMLInputElement;
   await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
-      token,
-      'local-token',
-    );
-    token.dispatchEvent(new Event('input', { bubbles: true }));
     (host.querySelector('input[type="checkbox"]') as HTMLInputElement).click();
   });
   await act(async () =>
@@ -212,7 +199,7 @@ it('uses explicit local authorization and shows the configured model without pai
   await flush();
   const request = calls.find((call) => call.options?.method === 'POST')!;
   expect(JSON.parse(request.options!.body as string)).toEqual({ authorize_local_execution: true });
-  expect(token.value).toBe('');
+  expect(host.querySelector('input[type=password]')).toBeNull();
 });
 it('renders local provenance, model and measured response timing', async () => {
   vi.stubGlobal(

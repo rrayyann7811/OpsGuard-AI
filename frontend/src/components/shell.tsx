@@ -1,5 +1,6 @@
 'use client';
 import { isPublicDemo, isHostedApi } from '@/lib/runtime-mode';
+import { SessionGate, AccountLinks } from './session';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
@@ -65,6 +66,7 @@ function WorkspaceShell({ children }: { children: React.ReactNode }) {
           </Link>
         );
       })}
+      <AccountLinks />
     </>
   );
   return (
@@ -76,7 +78,16 @@ function WorkspaceShell({ children }: { children: React.ReactNode }) {
         {navLinks}
       </Sidebar>
       <div className="workspace">
-        <Header title={current.label} onOpenNavigation={() => menu.current?.showModal()} />
+        <Header
+          title={
+            path === '/ops-health'
+              ? 'OpsGuard health'
+              : path === '/admin'
+                ? 'Administration'
+                : current.label
+          }
+          onOpenNavigation={() => menu.current?.showModal()}
+        />
         <main id="main-content" tabIndex={-1}>
           {isPublicDemo && (
             <div className="demo-banner" role="note">
@@ -141,11 +152,12 @@ function WorkspaceShell({ children }: { children: React.ReactNode }) {
   );
 }
 export function Shell({ children }: { children: React.ReactNode }) {
-  return (
+  const content = (
     <HealthProvider>
       <MonitoringProvider>
         <WorkspaceShell>{children}</WorkspaceShell>
       </MonitoringProvider>
     </HealthProvider>
   );
+  return isPublicDemo || isHostedApi ? content : <SessionGate>{content}</SessionGate>;
 }

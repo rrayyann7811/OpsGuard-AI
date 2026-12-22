@@ -3,6 +3,12 @@ from fastapi.testclient import TestClient
 from sqlalchemy.exc import OperationalError
 from app.main import app
 
+import pytest
+
+@pytest.fixture(autouse=True)
+def public_health(monkeypatch):
+    monkeypatch.setattr("app.main.settings.auth_required", False)
+
 client = TestClient(app)
 
 
@@ -35,7 +41,7 @@ def test_unknown_route():
 
 
 def test_api_schema():
-    assert "/api/health" in client.get("/openapi.json").json()["paths"]
+    assert "/api/health" in app.openapi()["paths"]
 
 
 def test_cors_preflight():

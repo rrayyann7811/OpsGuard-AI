@@ -117,3 +117,42 @@ class RequestMetric(Base):
     error_rate: Mapped[float]
     p50_ms: Mapped[float | None]
     p95_ms: Mapped[float | None]
+
+
+class User(Base):
+    __tablename__ = "users"
+    email: Mapped[str] = mapped_column(String(254), primary_key=True)
+    password_hash: Mapped[str] = mapped_column(Text)
+    role: Mapped[str] = mapped_column(String(16))
+    enabled: Mapped[bool] = mapped_column(default=True)
+
+
+class LoginLimit(Base):
+    __tablename__ = "login_limits"
+    key: Mapped[str] = mapped_column(String(140), primary_key=True)
+    count: Mapped[int]
+    expires: Mapped[datetime] = mapped_column(index=True)
+    retry_at: Mapped[datetime]
+
+
+class LoginSession(Base):
+    __tablename__ = "login_sessions"
+    digest: Mapped[str] = mapped_column(String(64), primary_key=True)
+    email: Mapped[str] = mapped_column(ForeignKey("users.email"), index=True)
+    expires: Mapped[datetime] = mapped_column(index=True)
+
+
+class Audit(Base):
+    __tablename__ = "audit_log"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    actor: Mapped[str] = mapped_column(String(300))
+    action: Mapped[str] = mapped_column(String(80))
+    target: Mapped[str] = mapped_column(String(254))
+    at: Mapped[datetime] = mapped_column(default=now)
+
+
+class RetentionPolicy(Base):
+    __tablename__ = "retention_policy"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    event_retention_days: Mapped[int]
+    change_retention_days: Mapped[int]

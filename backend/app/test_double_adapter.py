@@ -19,7 +19,7 @@ class DeterministicAdapter:
         self.settings = settings
 
     def status(self):
-        return {'available': bool(self.settings.agent_execution_enabled and self.settings.agent_auth_token),
+        return {'available': bool(self.settings.agent_execution_enabled and (self.settings.auth_required or self.settings.agent_auth_token)),
                 'mode': self.mode, 'backend': self.backend, 'paid_run_performed': False,
                 'message': 'Explicit TEST DOUBLE; no genuine AI analysis or model request.'}
 

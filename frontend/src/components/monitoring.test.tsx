@@ -469,7 +469,7 @@ it('renders a timeline of recorded changes', async () => {
   expect(host.querySelector('time')?.dateTime).toBe(change.timestamp);
 });
 
-it('submits confirmed feedback with the local token and links the draft', async () => {
+it('submits confirmed feedback with session CSRF protection and links the draft', async () => {
   const request = vi.fn().mockResolvedValue({ ok: true });
   vi.stubGlobal('fetch', request);
   await act(async () =>
@@ -485,7 +485,6 @@ it('submits confirmed feedback with the local token and links the draft', async 
     service: 'payment-service',
     category: 'config',
     resolution: 'Reverted',
-    token: 'local',
   }))
     (form.elements.namedItem(field) as HTMLInputElement).value = value;
   await act(async () => {
@@ -493,7 +492,8 @@ it('submits confirmed feedback with the local token and links the draft', async 
   });
   expect(request).toHaveBeenCalledTimes(2);
   const options = request.mock.calls[1][1];
-  expect(options.headers.Authorization).toBe('Bearer local');
+  expect(options.headers.Authorization).toBeUndefined();
+  expect(options.headers).toHaveProperty('X-CSRF-Token');
   expect(JSON.parse(options.body)).toMatchObject({
     status: 'RESOLVED',
     feedback: {
@@ -502,7 +502,7 @@ it('submits confirmed feedback with the local token and links the draft', async 
       resolution: 'Reverted',
     },
   });
-  expect((form.elements.namedItem('token') as HTMLInputElement).value).toBe('');
+  expect(form.elements.namedItem('token')).toBeNull();
 });
 it('reports daily accuracy and likely change confirmations', async () => {
   const total = { feedback: 4, hits: 2, predictions: 4, confirmed: 1, likely: 4 };

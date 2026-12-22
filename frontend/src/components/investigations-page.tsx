@@ -1,4 +1,5 @@
 'use client';
+import { useAccount } from './session';
 import { isHostedApi } from '@/lib/runtime-mode';
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
@@ -25,7 +26,7 @@ export function InvestigateAction({ incidentId }: { incidentId: string }) {
 }
 function LocalInvestigateAction({ incidentId }: { incidentId: string }) {
   const config = usePolling<AgentConfiguration>('/api/investigations/configuration');
-  const [token, setToken] = useState('');
+  const canAct = useAccount()?.role !== 'viewer';
   const [authorized, setAuthorized] = useState(false);
   const [jobId, setJobId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -42,12 +43,9 @@ function LocalInvestigateAction({ incidentId }: { incidentId: string }) {
     request.current = active;
     setBusy(true);
     setError(null);
-    const suppliedToken = token;
-    setToken('');
     try {
       const response = await investigationAction(
         `/api/incidents/${incidentId}/investigate`,
-        suppliedToken,
         config.data?.backend === 'local-ollama'
           ? { authorize_local_execution: true }
           : { authorize_paid_execution: true },
@@ -83,19 +81,8 @@ function LocalInvestigateAction({ incidentId }: { incidentId: string }) {
       <Link className="text-link" href="/settings">
         Review local AI readiness and setup
       </Link>
-      {config.data?.available && (
+      {canAct && config.data?.available && (
         <form className="agent-action" onSubmit={start}>
-          <label>
-            Local agent token
-            <input
-              aria-label="Local agent token"
-              type="password"
-              autoComplete="off"
-              required
-              value={token}
-              onChange={(event) => setToken(event.target.value)}
-            />
-          </label>
           <label className="agent-authorization">
             <input
               type="checkbox"
@@ -112,15 +99,11 @@ function LocalInvestigateAction({ incidentId }: { incidentId: string }) {
             disabled={
               busy ||
               !authorized ||
-              !token ||
               Boolean(progress.data && !terminal.has(progress.data.investigation.status))
             }
           >
             Investigate with AI
           </button>
-          <p className="muted">
-            The token is used once and cleared; it is not saved in browser storage.
-          </p>
         </form>
       )}
       {busy && <LoadingState label="Queuing authorized investigation…" />}
@@ -179,7 +162,7 @@ export function InvestigationDetail({ id }: { id: string }) {
   const timeline = usePolling<
     Page<{ id: number; timestamp: string; status: string; message: string }>
   >(`/api/investigations/${id}/events?page_size=100`);
-  const [token, setToken] = useState('');
+  const canAct = useAccount()?.role !== 'viewer';
   const [error, setError] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState(false);
   const controller = useRef<AbortController | null>(null);
@@ -192,15 +175,8 @@ export function InvestigationDetail({ id }: { id: string }) {
     controller.current = active;
     setCancelling(true);
     setError(null);
-    const suppliedToken = token;
-    setToken('');
     try {
-      await investigationAction(
-        `/api/investigations/${id}/cancel`,
-        suppliedToken,
-        {},
-        active.signal,
-      );
+      await investigationAction(`/api/investigations/${id}/cancel`, {}, active.signal);
     } catch (failure) {
       if (!active.signal.aborted)
         setError(failure instanceof Error ? failure.message : 'Cancellation failed');
@@ -241,19 +217,9 @@ export function InvestigationDetail({ id }: { id: string }) {
                 : `${(job.execution_metadata.metrics.inference_ms / 1000).toFixed(2)} s`}
             </p>
           )}
-          {!terminal.has(job.status) && (
+          {canAct && !terminal.has(job.status) && (
             <div className="agent-action">
-              <label>
-                Local agent token
-                <input
-                  aria-label="Cancellation token"
-                  type="password"
-                  value={token}
-                  autoComplete="off"
-                  onChange={(event) => setToken(event.target.value)}
-                />
-              </label>
-              <button className="button secondary" disabled={!token || cancelling} onClick={cancel}>
+              <button className="button secondary" disabled={cancelling} onClick={cancel}>
                 Cancel investigation
               </button>
               <p className="muted">Progress refreshes automatically every five seconds.</p>

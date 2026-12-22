@@ -21,6 +21,7 @@ def manager(request:Request):
 
 
 def authorize(request:Request, authorization:Annotated[str|None,Header()]=None):
+    if getattr(request.state,'actor',None): return
     settings=manager(request).settings
     if settings.environment!='development' or request.client.host not in ('127.0.0.1','::1'):
         raise HTTPException(403,'Agent actions require a local development client')

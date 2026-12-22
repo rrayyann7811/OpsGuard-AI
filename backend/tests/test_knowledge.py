@@ -130,7 +130,8 @@ def test_partial_upsert_not_exposed_and_retry_recovers(store):
 
 
 @pytest.fixture
-def client(store, isolated_database):
+def client(store, isolated_database, monkeypatch):
+    monkeypatch.setattr("app.main.settings.auth_required", False)
     store.index(DOCUMENTS)
     engine = isolated_database
     Base.metadata.create_all(engine)

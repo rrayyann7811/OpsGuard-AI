@@ -59,6 +59,8 @@ services:
         condition: service_healthy
     environment:
       ENVIRONMENT: production
+      AUTH_REQUIRED: "true"
+      FORWARDED_ALLOW_IPS: &proxy_ip "172.29.231.2"
       DATABASE_URL: postgresql+psycopg://opsguard@postgres:5432/opsguard
       PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
       REDACTION_SALT: ${REDACTION_SALT:?Set REDACTION_SALT}
@@ -79,7 +81,7 @@ services:
     ports: ["127.0.0.1:8000:8000"]
     healthcheck:
       <<: *health
-      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3)"]
+      test: [CMD, python, -c, "import http.client; c=http.client.HTTPConnection('127.0.0.1',8000,timeout=3); c.request('GET','/api/health'); assert c.getresponse().status==401"]
     stop_grace_period: 45s
     restart: unless-stopped
   frontend:
@@ -94,6 +96,28 @@ services:
       <<: *health
       test: [CMD, node, -e, "fetch('http://127.0.0.1:3000/').then(r=>process.exit(+!r.ok))"]
     restart: unless-stopped
+  caddy:
+    image: caddy:2-alpine
+    profiles: [proxy]
+    networks:
+      default:
+        ipv4_address: *proxy_ip
+    depends_on:
+      frontend:
+        condition: service_healthy
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    healthcheck:
+      <<: *health
+      test: [CMD, wget, -qO-, http://127.0.0.1:2019/config/]
+    restart: unless-stopped
   user-service:
     <<: *demo
     command: [node, user-service/index.js]
@@ -103,7 +127,16 @@ services:
   order-service:
     <<: *demo
     command: [node, order-service/index.js]
+networks:
+  default:
+    ipam:
+      config:
+        # Keep the proxy address out of the dynamic pool even without its profile.
+        - subnet: 172.29.231.0/24
+          ip_range: 172.29.231.128/25
 volumes:
+  caddy_data:
+  caddy_config:
   postgres:
   qdrant:
   backend:

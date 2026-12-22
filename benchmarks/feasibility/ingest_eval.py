@@ -52,7 +52,7 @@ class Server:
             raise
 
     def start(self):
-        env = {**os.environ, "TEMPLATE_STATE_PATH": str(self.workdir / "templates"), "DATABASE_URL": self.url, "INCIDENT_WEBHOOK_TOKEN": TOKEN,
+        env = {**os.environ, "AUTH_REQUIRED": "false", "TEMPLATE_STATE_PATH": str(self.workdir / "templates"), "DATABASE_URL": self.url, "INCIDENT_WEBHOOK_TOKEN": TOKEN,
                "MONITOR_ENABLED": "false", "AGENT_EXECUTION_ENABLED": "false", "AGENT_MANAGED_ENABLED": "false",
                "AGENT_MANAGED_HTTP_ENABLED": "false", "QDRANT_PATH": str(self.workdir / "qdrant")}
         self.proc = subprocess.Popen([str(self.backend / ".venv/bin/python"), "-m", "uvicorn", "app.main:app",

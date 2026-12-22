@@ -30,7 +30,7 @@ def event(**kwargs):
 def api(tmp_path, isolated_database):
     engine = isolated_database
     factory = sessionmaker(bind=engine)
-    settings = Settings(monitor_enabled=False, incident_webhook_token=TOKEN, incident_management_token=TOKEN,
+    settings = Settings(auth_required=False, monitor_enabled=False, incident_webhook_token=TOKEN, incident_management_token=TOKEN,
                         enable_incident_management=True, environment="development")
     def session():
         with factory() as db: yield db

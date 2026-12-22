@@ -46,7 +46,7 @@ it('all public data and action boundaries avoid HTTP, even with an API origin co
     await getData(path, signal);
   await expect(fetchHealth()).rejects.toThrow('no backend');
   await expect(searchKnowledge('/api/knowledge/search', {}, signal)).rejects.toThrow('local-only');
-  await expect(investigationAction('/api/anything', '', {}, signal)).rejects.toThrow('disabled');
+  await expect(investigationAction('/api/anything', {}, signal)).rejects.toThrow('disabled');
   await expect(getData('/api/not-supported', signal)).rejects.toThrow('unavailable');
   expect(fetch).not.toHaveBeenCalled();
 });
