@@ -9,7 +9,21 @@ permissions:
 
 jobs:
   backend:
+    strategy:
+      fail-fast: false
+      matrix:
+        database: [sqlite, postgres]
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: ${{ matrix.database == 'postgres' && 'postgres:17-bookworm' || '' }}
+        env:
+          POSTGRES_PASSWORD: ci-${{ github.run_id }}
+          POSTGRES_DB: opsguard_ci
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 12
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -17,7 +31,60 @@ jobs:
           python-version: '3.14'
       - run: python -m venv backend/.venv
       - run: backend/.venv/bin/python -m pip install -r backend/requirements.lock.txt
+      - if: matrix.database == 'postgres'
+        run: echo "TEST_POSTGRES_URL=postgresql+psycopg://postgres:ci-${{ github.run_id }}@127.0.0.1:5432/opsguard_ci" >> "$GITHUB_ENV"
       - run: backend/.venv/bin/python -m pytest backend/tests -q
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Quick grouping and storm benchmarks
+        run: |
+          set -euo pipefail
+          export BENCHMARK_POSTGRES_URL="${TEST_POSTGRES_URL:-}"
+          python=backend/.venv/bin/python
+          "$python" -m pip install scikit-learn
+          git init -q "$RUNNER_TEMP/loghub"
+          git -C "$RUNNER_TEMP/loghub" fetch --depth 1 https://github.com/logpai/loghub.git dd61d0952749ee7963bde24220d1be5ede023033
+          git -C "$RUNNER_TEMP/loghub" checkout -q FETCH_HEAD
+          for test in ingest storm; do
+            args=()
+            if [ "$test" = ingest ]; then args+=(--skip-load); fi
+            "$python" "benchmarks/feasibility/${test}_eval.py" --backend "$PWD/backend" --loghub "$RUNNER_TEMP/loghub" --out "$RUNNER_TEMP/$test.json" "${args[@]}"
+          done
+          jq -c '{ingest:.ingest_realistic, grouping:.grouping.opsguard_current}' "$RUNNER_TEMP/ingest.json"
+          jq -c '.storms' "$RUNNER_TEMP/storm.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: benchmarks-${{ matrix.database }}
+          path: |
+            ${{ runner.temp }}/ingest.json
+            ${{ runner.temp }}/storm.json
+
+  compose:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: deploy
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check required configuration and generate disposable values
+        run: |
+          set -euo pipefail
+          for key in REDACTION_SALT INCIDENT_WEBHOOK_TOKEN POSTGRES_PASSWORD; do
+            echo "$key=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+          done
+          if docker compose config --quiet; then exit 1; fi
+      - name: Verify required settings and boot with optional services
+        run: |
+          for key in REDACTION_SALT INCIDENT_WEBHOOK_TOKEN POSTGRES_PASSWORD; do
+            if env -u "$key" docker compose config --quiet; then exit 1; fi
+          done
+          docker compose --profile demo up --build --wait --wait-timeout 240
+          python3 smoke.py
+      - if: failure()
+        run: docker compose --profile demo logs --tail 100
+      - if: always()
+        run: docker compose --profile demo down -v
 
   node:
     runs-on: ubuntu-latest

@@ -95,7 +95,7 @@ class InvestigationFeedback(Base):
     resolution: Mapped[str] = mapped_column(Text)
     prediction_rating: Mapped[str | None] = mapped_column(String(12))
     change_cause: Mapped[str] = mapped_column(String(4))
-    change_id: Mapped[int | None] = mapped_column(ForeignKey("changes.id"))
+    change_id: Mapped[int | None] = mapped_column(Integer)  # Historical ID survives retention.
     notes: Mapped[str] = mapped_column(Text)
     action_items: Mapped[list] = mapped_column(JSON)
     prediction: Mapped[dict | None] = mapped_column(JSON)

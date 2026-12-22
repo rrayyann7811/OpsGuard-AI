@@ -10,11 +10,7 @@ from app.agent_evidence import RepositoryReader, sanitize
 from app.agent_reports import validate_analysis
 from app.execution_backends import create_adapter, backend_name
 from app.managed_codex_adapter import ManagedCodexAdapter
-
-
-def lock_write(db):
-    if db.bind.dialect.name == 'sqlite':
-        db.connection().exec_driver_sql('BEGIN IMMEDIATE')
+from app.database import lock_write
 
 
 class InvestigationManager:
@@ -31,6 +27,7 @@ class InvestigationManager:
 
     def recover(self):
         with self.factory() as db:
+            lock_write(db)
             for row in db.scalars(select(Investigation).where(Investigation.status.in_(ACTIVE))):
                 if (row.execution_metadata or {}).get('backend') == 'local-ollama':
                     row.execution_metadata={**(row.execution_metadata or {}),'local_stop_state':'unconfirmed'}

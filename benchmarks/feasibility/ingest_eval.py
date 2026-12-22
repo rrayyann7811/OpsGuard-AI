@@ -8,7 +8,10 @@ import json
 import os
 import re
 import socket
-import sqlite3
+import uuid
+from contextlib import contextmanager
+from sqlalchemy import create_engine
+from sqlalchemy.engine import make_url
 import statistics
 import subprocess
 import sys
@@ -40,7 +43,16 @@ class Server:
         self.db = self.workdir / "opsguard.db"
 
     def __enter__(self):
-        env = {**os.environ, "TEMPLATE_STATE_PATH": str(self.workdir / "templates"), "DATABASE_URL": f"sqlite:///{self.db}", "INCIDENT_WEBHOOK_TOKEN": TOKEN,
+        self.context=disposable_database(self.db)
+        self.url=self.context.__enter__()
+        try:
+            return self.start()
+        except BaseException:
+            self.__exit__(*sys.exc_info())
+            raise
+
+    def start(self):
+        env = {**os.environ, "TEMPLATE_STATE_PATH": str(self.workdir / "templates"), "DATABASE_URL": self.url, "INCIDENT_WEBHOOK_TOKEN": TOKEN,
                "MONITOR_ENABLED": "false", "AGENT_EXECUTION_ENABLED": "false", "AGENT_MANAGED_ENABLED": "false",
                "AGENT_MANAGED_HTTP_ENABLED": "false", "QDRANT_PATH": str(self.workdir / "qdrant")}
         self.proc = subprocess.Popen([str(self.backend / ".venv/bin/python"), "-m", "uvicorn", "app.main:app",
@@ -57,12 +69,47 @@ class Server:
         raise RuntimeError("server did not start: " + (self.workdir / "server.log").read_text()[-2000:])
 
     def __exit__(self, *exc):
-        self.proc.terminate()
         try:
-            self.proc.wait(30)
-        except subprocess.TimeoutExpired:
-            self.proc.kill()
-            self.proc.wait(10)
+            if hasattr(self,"proc"):
+                self.proc.terminate()
+                try:
+                    self.proc.wait(30)
+                except subprocess.TimeoutExpired:
+                    self.proc.kill()
+                    self.proc.wait(10)
+        finally:
+            self.context.__exit__(*exc)
+
+
+@contextmanager
+def disposable_database(path):
+    target=os.environ.get("BENCHMARK_POSTGRES_URL")
+    if not target:
+        yield f"sqlite:///{path}"
+        return
+    url=make_url(target)
+    if url.drivername!="postgresql+psycopg":
+        raise ValueError("Expected a psycopg benchmark database")
+    schema="bench_"+uuid.uuid4().hex
+    engine=create_engine(url)
+    with engine.begin() as conn:
+        conn.exec_driver_sql("CREATE SCHEMA "+schema)
+    try:
+        yield url.update_query_dict({"options":"-csearch_path="+schema}).render_as_string(hide_password=False)
+    finally:
+        with engine.begin() as conn:
+            conn.exec_driver_sql("DROP SCHEMA "+schema+" CASCADE")
+        engine.dispose()
+
+
+@contextmanager
+def connection(server):
+    engine=create_engine(server.url)
+    try:
+        with engine.connect() as conn:
+            yield conn
+    finally:
+        engine.dispose()
 
 
 async def replay(port, items, concurrency):
@@ -109,9 +156,9 @@ def latency_summary(results, wall, n):
             "max_ms": round(max(ok), 2) if ok else None}
 
 
-def db_assignments(db):
-    with sqlite3.connect(db) as conn:
-        return dict(conn.execute("select event_id, incident_id from incident_events"))
+def db_assignments(server):
+    with connection(server) as conn:
+        return dict(conn.exec_driver_sql("select event_id, incident_id from incident_events").all())
 
 
 # ---------- alternative groupers (offline, same events) ----------
@@ -255,7 +302,7 @@ def main():
         report["ingest_realistic"] = latency_summary(results, wall, len(items))
         report["rejections"] = [{"system": items[i]["system"], "errors": r["errors"]}
                                 for i, r in enumerate(results) if r["code"] == 422][:20]
-        assign = db_assignments(srv.db)
+        assign = db_assignments(srv)
     accepted = [(it, assign[it["event"]["event_id"]]) for it in items if it["event"]["event_id"] in assign]
     acc_items = [it for it, _ in accepted]
     server_pred = [inc for _, inc in accepted]
@@ -312,9 +359,9 @@ def run_load(args, report):
             done = sorted(r["t_done"] - t0 for r in results if r["code"] == 202)
             fifth = len(done) // 5
             summary["throughput_by_fifth_eps"] = [round(fifth / (done[(k + 1) * fifth - 1] - (done[k * fifth - 1] if k else 0)), 1) for k in range(5)]
-            with sqlite3.connect(srv.db) as conn:
-                summary["incidents_created"] = conn.execute("select count(*) from incidents").fetchone()[0]
-                summary["db_mb"] = round(srv.db.stat().st_size / 1e6, 2)
+            with connection(srv) as conn:
+                summary["incidents_created"] = conn.exec_driver_sql("select count(*) from incidents").fetchone()[0]
+                summary["db_mb"] = round((srv.db.stat().st_size if conn.dialect.name=="sqlite" else conn.exec_driver_sql("SELECT sum(pg_total_relation_size(oid)) FROM pg_class WHERE relnamespace=current_schema()::regnamespace AND relkind='r'").scalar_one()) / 1_000_000, 2)
             summary["true_templates"] = len({it["label"] for it in stress})
             report["load"][f"concurrency_{conc}"] = summary
             print("load", conc, summary, flush=True)

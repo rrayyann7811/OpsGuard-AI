@@ -1,7 +1,6 @@
 """Open-loop replay through the Node publisher and a disposable FastAPI server."""
 import argparse
 import json
-import sqlite3
 import subprocess
 import tempfile
 import time
@@ -10,7 +9,7 @@ from pathlib import Path
 import httpx
 
 import loghub_events
-from ingest_eval import Server, TOKEN
+from ingest_eval import Server, TOKEN, connection
 
 
 def storm(server, events, rate, seconds):
@@ -30,9 +29,9 @@ def storm(server, events, rate, seconds):
             if time.monotonic() >= deadline:
                 raise RuntimeError(f"Queue did not drain: {health}")
             time.sleep(.05)
-    with sqlite3.connect(server.db) as db:
-        stored = db.execute("SELECT coalesce(sum(occurrence_count), 0) FROM incidents").fetchone()[0]
-        rows = db.execute("SELECT count(*) FROM incident_events").fetchone()[0]
+    with connection(server) as db:
+        stored = db.exec_driver_sql("SELECT coalesce(sum(occurrence_count), 0) FROM incidents").fetchone()[0]
+        rows = db.exec_driver_sql("SELECT count(*) FROM incident_events").fetchone()[0]
     return {**stats, "total_offered_eps": rate, "stored_rows": rows, "stored_in_db": stored,
             "stored_pct": round(stored * 100 / stats["emitted"], 3), "writer": health}
 

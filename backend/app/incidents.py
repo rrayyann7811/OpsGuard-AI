@@ -12,7 +12,7 @@ from pydantic import TypeAdapter, BaseModel, ConfigDict, Field, AwareDatetime, U
 from sqlalchemy import select, func, or_
 from sqlalchemy.orm import Session
 from app.config import get_settings
-from app.database import get_db
+from app.database import get_db, lock_write
 from app.correlation import suspects, suspect_map
 from app import feedback as learning
 from app.postmortem import draft
@@ -217,8 +217,7 @@ def write_batch(factory, grouping, settings, batch):
     # Use admission time for deduplication, even after an extended DB outage.
     events = [event for event, _ in batch]
     with factory.begin() as db:
-        if db.bind.dialect.name == "sqlite":
-            db.connection().exec_driver_sql("BEGIN IMMEDIATE")
+        lock_write(db)
         names = {event.service_name for event in events}
         known = set(db.scalars(select(RegisteredService.name).where(RegisteredService.name.in_(names))))
         ids = [str(event.event_id) for event in events]
@@ -378,6 +377,7 @@ class StatusInput(BaseModel):
 
 @router.patch("/incidents/{incident_id}/status", dependencies=[Depends(management_auth)])
 def change_status(incident_id: UUID, body: StatusInput, request: Request, db: Session = Depends(get_db)):
+    lock_write(db)
     row = find(db, incident_id)
     allowed = {"OPEN": {"INVESTIGATING"}, "INVESTIGATING": {"RESOLVED", "OPEN"}, "RESOLVED": {"OPEN"}}
     if body.status != row.status and body.status not in allowed[row.status]:
@@ -397,6 +397,7 @@ def change_status(incident_id: UUID, body: StatusInput, request: Request, db: Se
 
 @router.post("/incidents/{incident_id}/feedback", dependencies=[Depends(management_auth)])
 def submit_feedback(incident_id: UUID, body: learning.FeedbackInput, request: Request, db: Session = Depends(get_db)):
+    lock_write(db)
     row = find(db, incident_id)
     if row.status != "RESOLVED":
         raise HTTPException(409, "Resolve the incident first")
@@ -406,6 +407,7 @@ def submit_feedback(incident_id: UUID, body: learning.FeedbackInput, request: Re
 
 @router.post("/incidents/{incident_id}/feedback/retry", dependencies=[Depends(management_auth)])
 def retry_feedback(incident_id: UUID, request: Request, db: Session = Depends(get_db)):
+    lock_write(db)
     row = find(db, incident_id)
     saved = db.get(learning.InvestigationFeedback, row.id)
     if not saved or row.status != "RESOLVED":

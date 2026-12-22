@@ -27,8 +27,8 @@ def event(**kwargs):
 
 
 @pytest.fixture
-def api(tmp_path):
-    engine = build_engine("sqlite:///" + str(tmp_path / "incidents.db"))
+def api(tmp_path, isolated_database):
+    engine = isolated_database
     factory = sessionmaker(bind=engine)
     settings = Settings(monitor_enabled=False, incident_webhook_token=TOKEN, incident_management_token=TOKEN,
                         enable_incident_management=True, environment="development")
@@ -386,6 +386,7 @@ def test_v1_sqlite_migration_preserves_events(tmp_path):
     initialize_database(engine)
     with factory() as db:
         assert db.scalar(select(IncidentEvent).join(Incident)).evidence == {"kept": True}
+        assert len(inspect(engine).get_check_constraints("incidents")) == 2
         for table in ("incidents", "incident_events"):
             assert next(c for c in inspect(engine).get_columns(table) if c["name"] == "http_status")["nullable"]
 
@@ -511,7 +512,10 @@ def test_batch_recovers_good_events_after_rollback(api, caplog):
     bad = events[24]
     bad["error_message"] = "private-payload"
     with factory.begin() as db:
-        db.connection().exec_driver_sql(f"""
+        if db.get_bind().dialect.name == "postgresql":
+            db.connection().exec_driver_sql(f"ALTER TABLE incident_events ADD CONSTRAINT reject_one CHECK (event_id <> '{bad['event_id']}')")
+        else:
+            db.connection().exec_driver_sql(f"""
             CREATE TRIGGER reject_one BEFORE INSERT ON incident_events
             WHEN NEW.event_id = '{bad["event_id"]}'
             BEGIN SELECT RAISE(ABORT, 'private-error'); END
