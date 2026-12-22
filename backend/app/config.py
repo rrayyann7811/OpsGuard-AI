@@ -33,6 +33,7 @@ class Settings(BaseSettings):
     grouping_mode: Literal["template", "legacy"] = "template"
     template_state_path: Path | None = None
     dedup_window_seconds: int = Field(300, ge=1, le=86400)
+    feedback_path: Path = Path(__file__).resolve().parents[2] / "datasets/feedback"
     root_cause_ranker_enabled: bool = False
     monitor_enabled: bool = True
     monitor_interval_seconds: float = Field(10, ge=.1, le=3600)

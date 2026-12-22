@@ -36,10 +36,10 @@ class SearchInput(SearchOptions):
         return normalize(value)
 
 
-def run_search(store, query, options):
+def run_search(store, query, options, **filters):
     started = perf_counter()
     try:
-        results = store.search(query, **options.model_dump())
+        results = store.search(query, **options.model_dump(), **filters)
         return {"items":results, "total":len(results), "ranking":options.ranking,
                 "duration_ms":round((perf_counter() - started)*1000, 2),
                 "notice":"Historical evidence, not a verified root cause for the current incident."}
@@ -82,5 +82,5 @@ def similar(incident_id: UUID, body: SearchOptions, db: Session=Depends(get_db),
     incident = find(db, incident_id)
     evidence = redact("\n".join([incident.service_name, incident.title, incident.error_type,
         incident.error_message, incident.endpoint or "", str(incident.http_status or ""), (incident.stack_trace or "")[:2000]]))
-    result = run_search(store, evidence[:6000], body)
+    result = run_search(store, evidence[:6000], body, exclude_id=f"resolved-{incident.id}")
     return {**result, "incident_id":str(incident_id)}

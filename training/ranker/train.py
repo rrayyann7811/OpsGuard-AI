@@ -11,7 +11,7 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 from training.anomaly import detector
-from training.anomaly.data import ROOT, MODELS, RCA, cases
+from training.anomaly.data import DATA, ROOT, MODELS, RCA, cases
 from app.config import get_settings
 from app.root_cause import service_rows, category_row
 
@@ -47,6 +47,8 @@ def observations(events, metrics, start, neighbors, kinds, path=None):
     )
     votes = Counter(l["root_cause_service"] for l in neighbors)
     services = {r["service_name"] for r in metrics + events}
+    if path and (path / "candidates.json").exists():
+        services.update(json.loads((path / "candidates.json").read_text()))
     rows = service_rows(
         services,
         events,
@@ -94,10 +96,33 @@ def validation_hits(model, rows):
     return hits
 
 
-def train():
+def feedback_cases(data=DATA):
+    from uuid import UUID
+
+    base = json.loads((data / "splits-v3.json").read_text())
+    extra = json.loads((data / "splits-feedback.json").read_text())
+    ids = extra["train"][len(base["train"]) :]
+    if extra != dict(base, train=base["train"] + ids) or len(set(ids)) != len(ids):
+        raise ValueError("Only append feedback to training")
+    frozen = {
+        uid for part in ("train", "validation", "test", "test_b") for uid in base[part]
+    }
+    for uid in ids:
+        if str(UUID(uid)) != uid or uid in frozen or uid.replace("-", "") in frozen:
+            raise ValueError("Invalid feedback split")
+        path = data / "feedback" / uid
+        label = json.loads((path / "labels.json").read_text())
+        if label["source"] != "feedback" or label["run_id"] != uid:
+            raise ValueError("Invalid feedback label")
+        yield path, label
+
+
+def train(with_feedback=False):
     anomaly = joblib.load(detector.PATH)
     detect = partial(detector.boundary, anomaly)
     corpus = faults("train")
+    if with_feedback:
+        corpus.extend(feedback_cases())
     counts = Counter(
         e["error_type"] for path, _ in corpus for e in RCA["load"](path)[0]
     )
@@ -156,4 +181,8 @@ def train():
 
 
 if __name__ == "__main__":
-    train()
+    import argparse
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--with-feedback", action="store_true")
+    train(parser.parse_args().with_feedback)

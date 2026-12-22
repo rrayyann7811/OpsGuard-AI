@@ -1491,3 +1491,18 @@ The guard lost one true match while removing one false alarm. It did
 not improve the first-incident false positive count. This small replay
 uses the existing uncalibrated classifier and provides no evidence that
 automatic rollback would be safe.
+
+### Resolution feedback and retrieval
+
+Ran the hybrid postmortem_eval.py benchmark before and after adding
+resolved documents and excluding the originating incident in incident
+search. The frozen corpus has 51 held-out queries.
+
+| Held-out measure | Before | After |
+|---|---:|---:|
+| Precision@3 | 33.33% | 33.33% |
+| Recall@3 | 4.68% | 4.68% |
+
+This checks for regression on the existing corpus. It does not estimate
+the benefit of accumulating real feedback. An in-memory Qdrant test
+checks that a resolved document is searchable and can be excluded by ID.

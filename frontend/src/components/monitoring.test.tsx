@@ -2,6 +2,8 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { FeedbackPanel, Resolution } from './feedback';
+import type { Incident } from '../lib/monitoring';
 import { ChangesPage } from './changes-page';
 import { IncidentDetails, IncidentTable } from './incident-table';
 import { MonitoringProvider, MonitoringNotice } from './monitoring-provider';
@@ -458,4 +460,54 @@ it('renders a timeline of recorded changes', async () => {
   await flush();
   expect(host.textContent).toContain('New checkout');
   expect(host.querySelector('time')?.dateTime).toBe(change.timestamp);
+});
+
+it('submits confirmed feedback with the local token and links the draft', async () => {
+  const request = vi.fn().mockResolvedValue({ ok: true });
+  vi.stubGlobal('fetch', request);
+  await act(async () =>
+    root.render(
+      <Resolution
+        incident={{ ...incident, candidate_services: ['payment-service'] } as unknown as Incident}
+      />,
+    ),
+  );
+  expect(host.querySelector('a')?.href).toContain('/incident-1/postmortem.md');
+  const form = host.querySelector('form')!;
+  for (const [field, value] of Object.entries({
+    service: 'payment-service',
+    category: 'config',
+    resolution: 'Reverted',
+    token: 'local',
+  }))
+    (form.elements.namedItem(field) as HTMLInputElement).value = value;
+  await act(async () => {
+    form.requestSubmit();
+  });
+  expect(request).toHaveBeenCalledTimes(2);
+  const options = request.mock.calls[1][1];
+  expect(options.headers.Authorization).toBe('Bearer local');
+  expect(JSON.parse(options.body)).toMatchObject({
+    status: 'RESOLVED',
+    feedback: {
+      root_cause_service: 'payment-service',
+      change_cause: 'none',
+      resolution: 'Reverted',
+    },
+  });
+  expect((form.elements.namedItem('token') as HTMLInputElement).value).toBe('');
+});
+it('reports daily accuracy and likely change confirmations', async () => {
+  const total = { feedback: 4, hits: 2, predictions: 4, confirmed: 1, likely: 4 };
+  vi.stubGlobal(
+    'fetch',
+    vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ total, days: [{ date: '2026-12-20', ...total }] }),
+    }),
+  );
+  await act(async () => root.render(<FeedbackPanel />));
+  expect(host.textContent).toContain('2026-12-20');
+  expect(host.textContent).toContain('50% (2/4)');
+  expect(host.textContent).toContain('25% (1/4)');
 });

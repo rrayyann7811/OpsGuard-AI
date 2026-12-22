@@ -10,6 +10,7 @@ import {
   type IncidentEvent,
   type Page,
 } from '@/lib/monitoring';
+import { Resolution } from './feedback';
 import { SuspectChanges } from './changes-page';
 import { InvestigateAction } from './investigations-page';
 import { SimilarHistoricalIncidents } from './knowledge-page';
@@ -87,6 +88,7 @@ export function IncidentDetails({ id }: { id: string }) {
             {item.stack_trace ? `\n\n${item.stack_trace}` : '\nNo stack trace supplied.'}
           </pre>
           <InvestigateAction incidentId={id} />
+          <Resolution key={item.id} incident={item} />
           <SimilarHistoricalIncidents incidentId={id} />
           <h3>Related events</h3>
           {events.loading && <LoadingState label="Loading event history…" />}

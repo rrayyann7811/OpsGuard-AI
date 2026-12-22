@@ -176,3 +176,24 @@ requires the deploy to precede each control fault, and to coincide with
 the injected change on the true service in treated runs. After ingestion
 drains, the frozen event-only model scores each incident on its recorded
 events. This does not change the product's ranker setting or train a model.
+
+## Feedback training cases
+
+[Resolution feedback](FEEDBACK.md) writes one private directory per
+incident under `datasets/feedback/<incident_id>/` (backend FEEDBACK_PATH).
+Keep these local and out of version control. labels.json uses the shared
+schema with source feedback, scenario resolved_incident and placeholder
+seed 0. First seen and resolution bound the estimated fault interval
+(extended past the last event if needed). These are observational proxies.
+events.jsonl contains persisted candidate-service events between first
+and last seen inclusive. incidents.jsonl describes those incidents and
+candidates.json preserves candidates without events. Live ingestion
+currently stores no request metric series, so metrics.jsonl is empty.
+
+Run `backend/.venv/bin/python scripts/add-feedback-to-training.py` from
+the repository root to rebuild datasets/splits-feedback.json using the
+default export directory. Only train gains incident UUIDs. Validation,
+test and test_b stay as in splits-v3.json. Overlapping IDs fail the build.
+With the ranker training prerequisites installed, use
+`backend/.venv/bin/python -m training.ranker.train --with-feedback` to
+opt in. Resolving an incident never retrains a model automatically.

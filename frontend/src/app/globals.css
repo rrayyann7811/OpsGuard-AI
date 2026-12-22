@@ -2014,3 +2014,40 @@ dialog::backdrop {
   margin: 0.35rem 0;
   white-space: pre-wrap;
 }
+
+.resolution {
+  margin: 1rem 0;
+}
+.resolution summary {
+  margin-top: 0.75rem;
+  cursor: pointer;
+}
+.resolution form,
+.resolution label {
+  display: grid;
+  gap: 0.5rem;
+  min-width: 0;
+}
+.resolution form {
+  margin-top: 1rem;
+  gap: 1rem;
+}
+.resolution textarea {
+  font: inherit;
+  background: transparent;
+  color: inherit;
+  border: 1px solid currentColor;
+  border-radius: 0.4rem;
+  min-height: 5rem;
+  padding: 0.5rem;
+  resize: vertical;
+}
+.feedback-history {
+  max-height: 20rem;
+  overflow: auto;
+}
+.feedback-history th,
+.feedback-history td {
+  text-align: left;
+  padding: 0.6rem;
+}
