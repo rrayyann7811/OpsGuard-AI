@@ -25,6 +25,7 @@ def main():
     update.add_argument("--depends-on", nargs="*")
     slo = commands.add_parser("slo").add_subparsers(required=True).add_parser("set")
     slo.add_argument("name")
+    slo.add_argument("--min-requests", type=int, default=argparse.SUPPRESS)
     for flag in ("--availability", "--latency-ms", "--latency-target"):
         slo.add_argument(flag, required=True, type=float)
     args = parser.parse_args()

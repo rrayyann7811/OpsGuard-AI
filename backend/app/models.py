@@ -161,6 +161,7 @@ class RetentionPolicy(Base):
 
 
 class SLO(Base):
+    min_requests: Mapped[int | None]
     __tablename__ = "slos"
     service: Mapped[str] = mapped_column(ForeignKey("services.name"), primary_key=True)
     availability: Mapped[float] = mapped_column(Float)

@@ -21,6 +21,7 @@ class Settings(BaseSettings):
     sentry_client_secret: SecretStr = SecretStr("")
     sentry_project_services: dict[str, str] = {}
     outage_window_seconds: int = Field(120, ge=0)
+    slo_outage_alerts_only: bool = False
     slo_resolve_hold_seconds: int = Field(300, ge=0)
     slo_min_requests: int = Field(100, ge=1)
     slo_windows: tuple[int,int,int,int] = (3600,300,21600,1800)
