@@ -27,7 +27,7 @@ def test_hosted_health_counts_and_no_fabricated_monitoring():
         assert client.get('/api/incidents?page=0').status_code == 422
 
 
-@pytest.mark.parametrize('path,method', [('/api/incidents/events','post'),('/api/incidents/example/status','patch'),('/api/incidents/example/investigate','post'),('/api/knowledge/search','post'),('/api/investigations/runtime/acknowledge-stop','post')])
+@pytest.mark.parametrize('path,method', [('/api/changes','post'),('/api/integrations/github','post'),('/api/incidents/events','post'),('/api/incidents/example/status','patch'),('/api/incidents/example/investigate','post'),('/api/knowledge/search','post'),('/api/investigations/runtime/acknowledge-stop','post')])
 def test_hosted_denies_mutations_even_with_credentials(path, method):
     with TestClient(create_app(HostedSettings(cors_origins=[]))) as client:
         assert getattr(client,method)(path,json={},headers={'Authorization':'Bearer synthetic-test-token'}).status_code == 403

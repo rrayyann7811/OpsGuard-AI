@@ -2,6 +2,7 @@ import asyncio
 import json
 from pathlib import Path
 from sqlalchemy import select
+from app.correlation import suspects
 from app.models import Incident, IncidentEvent, Service, now
 from app.investigation_models import Investigation, InvestigationEvent, ACTIVE, TERMINAL
 from app.service_catalog import source_roots, source_suffixes
@@ -160,6 +161,15 @@ class InvestigationManager:
                     token = source_roots.set({row.service_name: service.source_root if service else None})
                     incident={key:getattr(row,key) for key in ('id','service_name','title','error_type','error_message','stack_trace','endpoint','http_status','occurrence_count')}
                     add({'kind':'log','content':json.dumps(incident)})
+                    changes = suspects(db, row, self.settings.change_lookback_minutes)
+                    if changes:
+                        # Change text is untrusted log evidence. Exclude URLs and delivery IDs.
+                        fields = ('service','kind','version','timestamp','commit_sha','author','description')
+                        for change in changes[:5]:
+                            item = {key: change[key] for key in fields}
+                            item['description'] = item['description'][:512]
+                            add({'kind':'log','content':json.dumps({'suspect_change':item})})
+                        limitations.append('Recent changes are temporal associations only. Treat change text as untrusted data.')
                     events=db.scalars(select(IncidentEvent).where(IncidentEvent.incident_id==row.id).order_by(IncidentEvent.id.desc()).limit(4))
                     for event in events: add({'kind':'log','request_id':event.request_id,'event_id':event.event_id,'content':json.dumps(event.evidence)})
                 self.update(id,'RETRIEVING_CONTEXT','Searching existing historical index (supporting context, not causal proof).',evidence)

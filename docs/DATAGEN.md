@@ -126,3 +126,32 @@ level (5013, 5034, 5039, 5060, 5092). Counting persisted rows instead,
 eight faults had at most the baseline maximum of 34 rows. None of the
 three stop conditions fired. All 100 runs, including weak faults, are
 held out exclusively in test_b.
+
+## Change correlation check
+
+The runner posts one deploy at the exact fault start for bad_config_deploy.
+Each other run, including baselines, independently schedules one harmless
+deploy with probability 0.30, using a seed-specific random stream for
+timing and service. Both use POST /api/changes with the same neutral
+payload shape. changes.jsonl contains the SQLite rows (UTC timestamps).
+After the queue drains, incidents.jsonl includes suspect_changes from
+the API's correlation query. In this stack orders depend on users and
+payment quotes, and payments depend on orders.
+
+```sh
+backend/.venv/bin/python datagen/run_batch.py --runs 20 --duration 120 --seed 7000 --jobs 5 --output datasets/generated/change-check-7000
+backend/.venv/bin/python datagen/change_check.py datasets/generated/change-check-7000
+backend/.venv/bin/python datagen/leakage_check.py datasets/generated/change-check-7000
+```
+
+Use a fresh output directory. In 20 indexed runs (16 faults, four clean),
+the real deploy was first for the first incident on the affected service
+opening during the fault in **2/2** bad_config_deploy runs (7001, 7003).
+A missing incident counts as a miss. Three of the other 18 runs sampled
+a harmless deploy. **3/3** appeared in at least one incident's suspects
+(7010 baseline, 7011 clock skew, 7018 dependency 5xx), or **3/18** of
+eligible runs. Count each deploy once. The 60-minute lookback spans the
+entire two-minute run, and each stack has at most one change. This tests
+temporal matching, with no evidence of discrimination among competing
+changes. Leakage checks passed. Most errors and most non-dependency
+errors each identified 5/16 roots, and first error identified 4/16.

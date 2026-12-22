@@ -43,6 +43,7 @@ def initialize_database(bind):
     from sqlalchemy import inspect
     Base.metadata.create_all(bind=bind)
     with bind.begin() as connection:
+        migrate_services(connection)
         columns = {col["name"] for col in inspect(connection).get_columns("incidents")}
         for name, kind in (("template", "TEXT"), ("recurrence_of", "VARCHAR(36)")):
             if name not in columns:
@@ -81,6 +82,12 @@ def migrate_optional_fields(bind):
         finally:
             conn.rollback()
             conn.exec_driver_sql("PRAGMA foreign_keys=ON")
+
+
+def migrate_services(connection):
+    from sqlalchemy import inspect
+    if "depends_on" not in {col["name"] for col in inspect(connection).get_columns("services")}:
+        connection.exec_driver_sql("ALTER TABLE services ADD COLUMN depends_on JSON")
 
 
 def seed_services(factory, config):

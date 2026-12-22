@@ -27,8 +27,10 @@ DEPTH = {
 }
 
 
-def service_rows(services, events, series, baro, scores, shares, kinds):
-    """One row per observed service, with zero for unavailable measurements."""
+def service_rows(
+    services, events, series, baro, scores, shares, kinds, change_minutes=None
+):
+    """One row per observed service, using −1 for missing change age and zero for other missing measurements."""
     counts = Counter()
     statuses = Counter()
     totals = Counter()
@@ -43,6 +45,7 @@ def service_rows(services, events, series, baro, scores, shares, kinds):
     rows = {}
     for s in sorted(services):
         row = {
+            "minutes_since_last_change": (change_minutes or {}).get(s, -1),
             "depth": DEPTH.get(s, 0),
             "first": int(first is not None and s == first[1]),
             "baro_rank": baro.index(s) + 1 if s in baro else 0,
@@ -100,6 +103,8 @@ def incident_prediction(db, incident):
     from sqlalchemy import select
     from app.models import IncidentEvent, Incident, Service
     from app.service_catalog import DEMO_NAMES
+    from app.correlation import recent
+    from app.config import get_settings
 
     bundle = load_bundle()
     if incident.service_name in DEMO_NAMES:
@@ -132,5 +137,13 @@ def incident_prediction(db, incident):
     ]
     if not events:
         return None
-    rows = service_rows(services, events, {}, [], {}, {}, bundle["kinds"])
+    minutes = {}
+    for change in db.scalars(
+        recent(services, incident.first_seen, get_settings().change_lookback_minutes)
+    ):
+        minutes.setdefault(
+            change.service,
+            (incident.first_seen - change.timestamp).total_seconds() / 60,
+        )
+    rows = service_rows(services, events, {}, [], {}, {}, bundle["kinds"], minutes)
     return {"label": "predicted", "evidence": "events_only", **predict(bundle, rows)}

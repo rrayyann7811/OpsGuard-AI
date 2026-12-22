@@ -1,7 +1,20 @@
 import { publicDemoData } from './public-demo';
 import { isPublicDemo } from './runtime-mode';
 import { apiUrl } from './health';
+export type Change = {
+  id: number;
+  service: string;
+  kind: 'deploy' | 'config' | 'feature_flag' | 'infra';
+  version: string;
+  timestamp: string;
+  author: string;
+  description: string;
+  commit_sha: string | null;
+  url: string | null;
+  source: string;
+};
 export type Incident = {
+  suspect_changes?: Change[];
   root_cause_prediction?: {
     label: 'predicted';
     evidence: 'events_only';

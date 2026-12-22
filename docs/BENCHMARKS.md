@@ -1404,3 +1404,30 @@ strict parsing on every case. **The ranker should choose the root cause
 and the LLM should explain it.** Explanation quality remains untested.
 Every training target had confidence 1.0, so the LLM's confidence field
 is meaningless as an estimate of correctness.
+
+## Change correlation
+
+The [seed 7000 check](DATAGEN.md#change-correlation-check) ranked the
+injected deploy first for 2/2 bad-config runs. All 3 harmless deploys
+also appeared as suspects (3/18 other runs). With one deploy at most per
+run and a lookback longer than the entire observation, this is a check
+of matching and ordering. It cannot measure how well the system chooses
+among competing deployments. No model was retrained.
+
+Ran the Loghub ingest_eval.py command above with load concurrency one
+before and after this change. Both runs accepted 3,573/3,573 realistic
+events and 32,000/32,000 load events. Grouping stayed at 99.3% accuracy
+with 118 groups. The redaction audit was unchanged at zero IP matches,
+666 username-like matches and two hostname matches. The change webhook's
+author and description redaction is tested separately.
+
+The first measurements were 1,617.0 versus 165.8 realistic events/s
+and 1,162.1 versus 92.4 load events/s. These runs were hours apart and
+the later load run overlapped local tests. The benchmark uses asynchronous
+incident ingest, which does not query changes on admission.
+
+A back-to-back repeat with --skip-load on main (a399cfc) and the new
+branch using the same Python environment accepted all 3,573 events in
+each run. Throughput was 288.3 and 366.5 events/s respectively, p95
+latency 27.40 and 16.74 ms, grouping accuracy 99.3% in both. The large
+timing variation prevents a reliable speed comparison.

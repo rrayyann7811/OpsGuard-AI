@@ -47,3 +47,18 @@ def test_missing_detection_counts_as_miss():
         )
         == 1
     )
+
+
+def test_change_age_is_per_service_and_observable(tmp_path):
+    from training.ranker.train import change_minutes
+
+    (tmp_path / "changes.jsonl").write_text(
+        '{"service":"api","timestamp":"1970-01-01 00:00:00"}\n'
+        '{"service":"api","timestamp":"1970-01-01 00:09:30"}\n'
+        '{"service":"db","timestamp":"1970-01-01 00:10:01"}\n'
+    )
+    ages = change_minutes(tmp_path, 600)
+    rows = service_rows(["api", "db"], [], {}, [], {}, {}, [], ages)
+    assert rows["api"]["minutes_since_last_change"] == 0.5
+    assert rows["db"]["minutes_since_last_change"] == -1
+    assert change_minutes(tmp_path, None) == {}

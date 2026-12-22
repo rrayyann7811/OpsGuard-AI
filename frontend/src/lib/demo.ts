@@ -141,6 +141,12 @@ export const navigation = [
     description: 'Triage, inspect, and understand service disruptions.',
   },
   {
+    slug: 'changes',
+    label: 'Changes',
+    description:
+      'Review deployments, configuration updates, feature flags and infrastructure changes.',
+  },
+  {
     slug: 'services',
     label: 'Services',
     description: 'A clear view of your microservice landscape.',

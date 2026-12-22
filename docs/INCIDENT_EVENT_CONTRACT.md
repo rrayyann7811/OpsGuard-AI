@@ -285,3 +285,12 @@ estimates in [0,1]. The backend uses up to 2,000 events in the 120 seconds
 ending at last_seen, separating demo services from registered non-demo
 services. Missing metrics, BARO and retrieval inputs are zero-filled.
 This read-only prediction leaves event payloads and incident status unchanged.
+
+## Suspect changes
+
+Incident list and detail, status edits and committed event responses
+include a newest-first `suspect_changes` array. The current registry and
+the incident's first event time determine matches at read time. See
+[change ingestion and correlation](INTEGRATIONS.md) for fields and
+lookback rules. No event input fields or asynchronous acknowledgements
+changed.

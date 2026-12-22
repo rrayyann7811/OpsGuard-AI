@@ -10,6 +10,7 @@ import {
   type IncidentEvent,
   type Page,
 } from '@/lib/monitoring';
+import { SuspectChanges } from './changes-page';
 import { InvestigateAction } from './investigations-page';
 import { SimilarHistoricalIncidents } from './knowledge-page';
 import { usePolling, useServiceRegistry } from './monitoring-provider';
@@ -49,6 +50,7 @@ export function IncidentDetails({ id }: { id: string }) {
             {(item.http_status != null || item.endpoint) && <br />}
             Error type: {item.error_type}
           </p>
+          <SuspectChanges incident={item} />
           {prediction && (
             <section aria-label="Predicted root cause">
               <h3>Predicted root cause</h3>

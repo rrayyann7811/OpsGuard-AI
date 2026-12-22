@@ -14,6 +14,7 @@ from sqlalchemy import select, func, or_
 from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.database import get_db
+from app.correlation import suspects, suspect_map
 from app.models import Incident, IncidentEvent, Service as RegisteredService, now
 from app.service_catalog import ServiceName, V1Service
 from app.service_registry import ServiceUpdate, service_config
@@ -163,6 +164,12 @@ async def ingest(request: Request, event: EventInput | EventV2, wait: bool = Fal
     result = await reply
     if result is None:
         raise HTTPException(503, "Could not confirm event persistence")
+    def fetch_changes():
+        with request.app.state.factory() as db:
+            row = db.get(Incident, result["incident"]["id"])
+            return suspects(db, row, get_settings().change_lookback_minutes)
+
+    result["incident"]["suspect_changes"] = await asyncio.to_thread(fetch_changes)
     return JSONResponse(result, status_code=200)
 
 
@@ -327,13 +334,16 @@ def list_incidents(page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, 
         filters.append(or_(*(column.contains(value, autoescape=True) for column in (Incident.id, Incident.title, Incident.service_name, Incident.error_message))))
     total = db.scalar(select(func.count()).select_from(Incident).where(*filters))
     rows = db.scalars(select(Incident).where(*filters).order_by(Incident.last_seen.desc(), Incident.id.desc()).offset((page-1)*page_size).limit(page_size))
-    return {"items": [incident_json(row) for row in rows], "total": total, "page": page, "page_size": page_size}
+    rows = list(rows)
+    changes = suspect_map(db, rows, get_settings().change_lookback_minutes)
+    return {"items": [dict(incident_json(row), suspect_changes=changes[row.id]) for row in rows], "total": total, "page": page, "page_size": page_size}
 
 
 @router.get("/incidents/{incident_id}")
 def detail(incident_id: UUID, db: Session = Depends(get_db)):
     row = find(db, incident_id)
     result = incident_json(row)
+    result["suspect_changes"] = suspects(db, row, get_settings().change_lookback_minutes)
     if get_settings().root_cause_ranker_enabled:
         from app.root_cause import incident_prediction
         try:
@@ -368,7 +378,7 @@ def change_status(incident_id: UUID, body: StatusInput, db: Session = Depends(ge
     row.updated_at = now()
     # last_received_at remains unchanged on status edits.
     db.commit()
-    return {"incident": incident_json(row)}
+    return {"incident": dict(incident_json(row), suspect_changes=suspects(db, row, get_settings().change_lookback_minutes))}
 
 
 @router.patch("/services/{name}", dependencies=[Depends(management_auth)])
@@ -379,7 +389,7 @@ def update_service(name: ServiceName, body: ServiceUpdate, db: Session = Depends
     try:
         body.apply(service, get_settings().agent_project_root)
     except (OSError, RuntimeError, ValueError):
-        raise HTTPException(422, "Invalid service source root") from None
+        raise HTTPException(422, "Invalid service source root or dependency list") from None
     db.commit()
     return {"service": service_config(service)}
 
@@ -394,7 +404,7 @@ def services(request: Request, db: Session = Depends(get_db)):
         item['resolved' if status == 'RESOLVED' else 'active'] += count
     return {"items": [
         {**request.app.state.monitor.states.get(service.name, unknown(service.name)),
-         "display_name": service.display_name, "monitored": bool(service.base_url),
+         "display_name": service.display_name, "depends_on": service.depends_on or [], "monitored": bool(service.base_url),
          "incident_summary": totals.get(service.name, {"total": 0, "active": 0, "resolved": 0})}
         for service in db.scalars(select(RegisteredService).order_by(RegisteredService.name))
     ]}

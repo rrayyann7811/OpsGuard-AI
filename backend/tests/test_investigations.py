@@ -279,3 +279,16 @@ def test_stop_persists_cancellation(investigation_api):
         assert db.get(Investigation, job_id).status == "CANCELLED"
         assert len(list(db.scalars(select(InvestigationEvent).filter_by(
             investigation_id=job_id, status="CANCELLED")))) == 1
+
+
+def test_suspect_change_evidence(investigation_api):
+    from app.models import Change
+    client, factory, _, incident_id, *_ = investigation_api
+    with factory.begin() as db:
+        row = db.get(Incident, incident_id)
+        db.add(Change(service=row.service_name, kind="deploy", version="v13", description="Checkout update",
+                      timestamp=row.first_seen, author="Ops", source="manual", delivery_id="demo"))
+    result = wait(client, start(investigation_api))
+    assert result["status"] == "COMPLETED"
+    assert any("suspect_change" in item.get("content", "") and "v13" in item["content"]
+               for item in result["evidence"])

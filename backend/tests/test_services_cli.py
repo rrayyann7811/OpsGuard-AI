@@ -30,7 +30,7 @@ def registry(api, tmp_path, monkeypatch, capsys):
 def test_cli_provision_and_management_updates(registry):
     client, factory, settings, cli = registry
     row = cli("set", "billing", "--source-root", "apps/billing")
-    assert row == {"name": "billing", "base_url": None, "source_root": "apps/billing"}
+    assert row == {"name": "billing", "base_url": None, "source_root": "apps/billing", "depends_on": []}
     row = cli("set", "billing", "--base-url", "http://localhost:9001/")
     assert row["source_root"] == "apps/billing"
     assert row["base_url"] == "http://localhost:9001"
@@ -93,3 +93,12 @@ def test_require_valid_name_and_explicit_settings(registry):
         cli("set", "../outside", "--source-root", "apps")
     for body in ({}, {"name": "other"}):
         assert client.patch("/api/services/user-service", json=body, headers=HEADERS).status_code == 422
+
+
+def test_dependencies(registry):
+    client, _, _, cli = registry
+    assert cli("set", "billing", "--depends-on", "cart", "db")["depends_on"] == ["cart", "db"]
+    assert cli("set", "billing", "--base-url", "https://example.org")["depends_on"] == ["cart", "db"]
+    for invalid in [["billing"], ["cart", "cart"], ["../db"]]:
+        assert client.patch("/api/services/billing", headers=HEADERS, json={"depends_on": invalid}).status_code == 422
+    assert cli("set", "billing", "--depends-on")["depends_on"] == []

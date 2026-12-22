@@ -247,3 +247,47 @@ def test_seeded_strength():
     assert 0.3 <= min(latency) < 0.5 < 1.8 < max(latency) <= 2
     assert 0.35 <= min(loss) < 0.85 and max(loss) == 1
     assert 20 <= min(interval) < max(interval) < 40000 / 32
+
+
+def test_harmless_deploy_schedule():
+    from run_scenario import harmless_deploy
+
+    planned = [harmless_deploy(seed, 120) for seed in range(1000)]
+    assert planned == [harmless_deploy(seed, 120) for seed in range(1000)]
+    assert 250 < sum(bool(x) for x in planned) < 350
+    assert all(
+        0 <= t < 120 and service in SERVICES for t, service in filter(None, planned)
+    )
+
+
+@pytest.mark.parametrize(
+    "scenario,seed", [("bad_config_deploy", 7001), ("baseline", 7010)]
+)
+def test_changes_recorded(tmp_path, scenario, seed):
+    label = asyncio.run(run(scenario, 7, seed, tmp_path))
+    folder = tmp_path / label["run_id"]
+    (change,) = rows(folder / "changes.jsonl")
+    assert change["source"] == "datagen" and change["kind"] == "deploy"
+    if scenario == "bad_config_deploy":
+        from datetime import timezone
+
+        assert change["service"] == label["root_cause_service"]
+        assert datetime.fromisoformat(change["timestamp"]).replace(
+            tzinfo=timezone.utc
+        ) == datetime.fromisoformat(label["fault_start"])
+        assert any(i["suspect_changes"] for i in rows(folder / "incidents.jsonl"))
+
+
+def test_change_report_counts_once_per_run(tmp_path):
+    import json
+    from change_check import score
+
+    (tmp_path / "index.csv").write_text("run_id,scenario\na,baseline\nb,clock_skew\n")
+    for name in ("a", "b"):
+        folder = tmp_path / name
+        folder.mkdir()
+        change = {"delivery_id": name}
+        (folder / "changes.jsonl").write_text(json.dumps(change))
+        incident = {"suspect_changes": [change] if name == "a" else []}
+        (folder / "incidents.jsonl").write_text((json.dumps(incident) + "\n") * 2)
+    assert score(tmp_path) == dict(real_top=0, real=0, harmless_flagged=1, harmless=2)

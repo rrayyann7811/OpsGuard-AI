@@ -16,6 +16,9 @@ class Settings(BaseSettings):
     environment: str = "development"
     database_url: str = "sqlite:///./opsguard.db"
     cors_origins: list[str] = ["http://localhost:3000", "http://127.0.0.1:3000"]
+    github_webhook_secret: SecretStr = SecretStr("")
+    github_repository_services: dict[str, str] = {}
+    change_lookback_minutes: int = Field(60, ge=1, le=43200)
     incident_webhook_token: str = ""
     incident_management_token: str = ""
     enable_incident_management: bool = False
