@@ -16,6 +16,7 @@ export type Change = {
   source: string;
 };
 export type Incident = {
+  outage_id?: number;
   candidate_services?: string[];
   feedback?: {
     root_cause_service: string;

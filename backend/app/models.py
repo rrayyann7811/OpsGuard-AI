@@ -21,6 +21,7 @@ class Service(Base):
 
 class Incident(Base):
     __tablename__ = "incidents"
+    outage_id: Mapped[int | None]
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
     service_name: Mapped[str] = mapped_column(String(64), index=True)
     title: Mapped[str] = mapped_column(String(256))
@@ -156,3 +157,47 @@ class RetentionPolicy(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     event_retention_days: Mapped[int]
     change_retention_days: Mapped[int]
+
+
+class SLO(Base):
+    __tablename__ = "slos"
+    service: Mapped[str] = mapped_column(ForeignKey("services.name"), primary_key=True)
+    availability: Mapped[float] = mapped_column(Float)
+    latency_ms: Mapped[float] = mapped_column(Float)
+    latency_target: Mapped[float] = mapped_column(Float)
+
+
+class Alert(Base):
+    __tablename__ = "alerts"
+    outage_id: Mapped[int | None]
+    id: Mapped[int] = mapped_column(primary_key=True)
+    service: Mapped[str]
+    objective: Mapped[str]
+    started: Mapped[datetime]
+    resolved: Mapped[datetime | None]
+    rates: Mapped[list] = mapped_column(JSON)
+
+
+Index("uq_firing_alert", Alert.service, Alert.objective, unique=True,
+      sqlite_where=Alert.resolved.is_(None), postgresql_where=Alert.resolved.is_(None))
+
+
+class Outage(Base):
+    __tablename__ = "outages"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    started: Mapped[datetime]
+    resolved: Mapped[datetime | None]
+    origin: Mapped[str]
+    ranked: Mapped[bool]
+    members: Mapped[list] = mapped_column(JSON)
+
+
+class Notification(Base):
+    __tablename__ = "notifications_outbox"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    created: Mapped[datetime] = mapped_column(default=now)
+    kind: Mapped[str]
+    entity_id: Mapped[int]
+    action: Mapped[str]
+    payload: Mapped[dict] = mapped_column(JSON)
+    sent_at: Mapped[datetime | None]

@@ -23,11 +23,21 @@ def main():
     update.add_argument("--source-root")
     update.add_argument("--base-url")
     update.add_argument("--depends-on", nargs="*")
+    slo = commands.add_parser("slo").add_subparsers(required=True).add_parser("set")
+    slo.add_argument("name")
+    for flag in ("--availability", "--latency-ms", "--latency-target"):
+        slo.add_argument(flag, required=True, type=float)
     args = parser.parse_args()
 
     initialize_database(SessionLocal.kw["bind"])
     with SessionLocal.begin() as db:
-        if args.command == "list":
+        if args.command == "slo":
+            from app.slo import configure, Targets
+            try:
+                result = configure(db, args.name, Targets(**vars(args)), "cli:" + getpass.getuser())
+            except ValueError as error:
+                parser.error(str(error))
+        elif args.command == "list":
             result = []
             if inspect(db.connection()).has_table(Service.__tablename__):
                 result = [service_config(row) for row in db.scalars(select(Service).order_by(Service.name))]

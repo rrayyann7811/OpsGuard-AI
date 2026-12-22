@@ -5,6 +5,7 @@ import { InvestigationSummaryPanel } from './investigation-summary';
 import { InvestigationsPage } from './investigations-page';
 import { KnowledgePage } from './knowledge-page';
 import { MonitoringNotice } from './monitoring-provider';
+import { Budgets } from './budgets';
 import { Metrics } from './metrics';
 import { ConnectionPanel } from './connection-panel';
 import { SettingsPage } from './settings-page';
@@ -42,6 +43,7 @@ function Overview() {
   return (
     <>
       <Metrics />
+      {!isPublicDemo && !isHostedApi && <Budgets />}
       <div className="overview-charts">
         <TrafficChart />
         <ConnectionPanel />

@@ -2,7 +2,7 @@ import logging
 import asyncio
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, Depends, Response
-from app import accounts
+from app import accounts, slo
 from fastapi.exceptions import RequestValidationError
 from app.database import initialize_database, seed_services
 from app.grouping import Grouping
@@ -67,6 +67,7 @@ async def owned_lifespan(app):
     app.state.factory = factory
     app.state.ingest = IngestQueue(settings, lambda batch: write_batch(factory, grouping, settings, batch))
     stop = asyncio.Event()
+    budgets = asyncio.create_task(periodic(stop, 30, slo.evaluate, factory, settings))
     history = asyncio.create_task(periodic(stop, 86400, cleanup_history, factory, settings))
     retention = asyncio.create_task(periodic(stop, 3600, request_metrics.cleanup, factory, settings.metrics_retention_days))
     task = asyncio.create_task(app.state.monitor.run()) if settings.monitor_enabled else None
@@ -74,7 +75,7 @@ async def owned_lifespan(app):
         yield
     finally:
         stop.set()
-        await asyncio.gather(retention, history)
+        await asyncio.gather(retention, history, budgets)
         await app.state.ingest.close()
         await app.state.investigations.stop()
         try:
@@ -92,13 +93,14 @@ def access(request: Request, response: Response):
 
 app = FastAPI(dependencies=[Depends(access)], docs_url=None, redoc_url=None, openapi_url=None, title=settings.app_name, version="0.1.0", description="Persistent incident monitoring, historical retrieval and read-only investigation orchestration.", lifespan=lifespan)
 app.include_router(accounts.router)
+app.include_router(slo.router)
 app.include_router(router)
 app.include_router(request_metrics.router)
 app.include_router(changes_router)
 app.include_router(knowledge_router)
 app.include_router(investigation_router)
 app.add_middleware(BodyLimit, batch_limit=settings.ingest_batch_max_bytes)
-app.add_middleware(CORSMiddleware, allow_origins=[] if settings.environment.strip().lower() == "production" else settings.cors_origins, allow_credentials=True, allow_methods=["GET", "PATCH", "POST"], allow_headers=["Accept", "Content-Type", "Authorization", "X-CSRF-Token"])
+app.add_middleware(CORSMiddleware, allow_origins=[] if settings.environment.strip().lower() == "production" else settings.cors_origins, allow_credentials=True, allow_methods=["GET", "PATCH", "POST", "PUT"], allow_headers=["Accept", "Content-Type", "Authorization", "X-CSRF-Token"])
 
 
 class HealthResponse(BaseModel):
