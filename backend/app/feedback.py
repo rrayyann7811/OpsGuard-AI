@@ -16,7 +16,7 @@ from sqlalchemy.exc import IntegrityError
 from app.correlation import prediction, suspects
 from app.models import Incident, IncidentEvent, InvestigationFeedback
 from app.redaction import redact, redaction_key
-from app.root_cause import candidate_services
+from app.root_cause import candidate_services, observation_start
 from app.service_catalog import ServiceName
 
 
@@ -140,13 +140,13 @@ def historical(row, f):
     )
 
 
-def window_query(row, candidates):
+def window_query(row, candidates, start=None):
     return (
         select(IncidentEvent, Incident.service_name)
         .join(Incident, Incident.id == IncidentEvent.incident_id)
         .where(
             Incident.service_name.in_(candidates),
-            IncidentEvent.timestamp.between(row.first_seen, row.last_seen),
+            IncidentEvent.timestamp.between(start or row.first_seen, row.last_seen),
         )
         .order_by(IncidentEvent.timestamp, IncidentEvent.id)
     )
@@ -183,9 +183,9 @@ def export_case(db, row, f, root):
         path = Path(temp)
         ids = set()
         with (path / "events.jsonl").open("w") as stream:
-            for e, service in db.execute(window_query(row, f.candidates)).yield_per(
-                500
-            ):
+            for e, service in db.execute(
+                window_query(row, f.candidates, observation_start(row))
+            ).yield_per(500):
                 ids.add(e.incident_id)
                 item = {
                     c.name: getattr(e, c.key)
@@ -209,8 +209,11 @@ def export_case(db, row, f, root):
                     ),
                     file=stream,
                 )
-        # Live ingestion persists error events only, with no request series.
-        (path / "metrics.jsonl").touch()
+        from app.metrics import read
+
+        with (path / "metrics.jsonl").open("w") as stream:
+            for metric in read(db, f.candidates, observation_start(row), row.last_seen):
+                print(json.dumps(metric), file=stream)
         (path / "candidates.json").write_text(json.dumps(f.candidates))
         (path / "labels.json").write_text(json.dumps(labels, indent=2) + "\n")
         path.rename(dest)

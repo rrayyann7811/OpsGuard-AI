@@ -67,7 +67,13 @@ export function IncidentDetails({ id }: { id: string }) {
                   </li>
                 ))}
               </ol>
-              <small>Based on recent error events only. Confidence scores are estimates.</small>
+              <small>
+                Based on{' '}
+                {prediction.evidence === 'events_and_metrics'
+                  ? 'error events and request metrics'
+                  : 'recent error events only'}
+                . Confidence scores are estimates.
+              </small>
             </section>
           )}
           {prediction === null && <p>Root cause prediction unavailable.</p>}

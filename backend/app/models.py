@@ -103,3 +103,17 @@ class InvestigationFeedback(Base):
     candidates: Mapped[list] = mapped_column(JSON)
     indexed: Mapped[bool] = mapped_column(default=False)
     exported: Mapped[bool] = mapped_column(default=False)
+
+
+class RequestMetric(Base):
+    __tablename__ = "request_metrics"
+    service_name: Mapped[str] = mapped_column(String(63), primary_key=True)
+    timestamp: Mapped[datetime] = mapped_column(DateTime, primary_key=True, index=True)
+    seconds: Mapped[float]
+    requests: Mapped[int]
+    count_4xx: Mapped[int | None]
+    count_5xx: Mapped[int | None]
+    request_rate: Mapped[float]
+    error_rate: Mapped[float]
+    p50_ms: Mapped[float | None]
+    p95_ms: Mapped[float | None]

@@ -262,17 +262,51 @@ Pre-epoch files retain the original signature format. Changes in message
 masking can still create new clusters. Keep snapshots and database backups
 together, restore them together and only load trusted snapshots.
 
+## Request metrics
+
+Local services with INCIDENT_INGESTION_URL and INCIDENT_WEBHOOK_TOKEN
+send completed windows to POST /api/metrics on the ingestion origin.
+Use application/json and the incident webhook bearer token. Hosted
+read-only mode rejects writes. Send an array of 1–100 objects within
+32 KiB. A valid batch returns HTTP 200 with a results array containing
+one status 202 per input. Invalid batches fail together. For example,
+
+```json
+[{"service_name":"order-service","timestamp":"2026-12-22T10:00:00Z","seconds":10,"requests":20,"count_4xx":1,"count_5xx":2,"request_rate":2,"error_rate":0.15,"p50_ms":7,"p95_ms":92}]
+```
+
+The timestamp is the inclusive UTC window start. Each process counts
+completed requests, including downstream calls, excluding health and
+simulation routes. Latencies use nearest rank. Idle windows have zero
+rates and null percentiles. The overall error rate counts both error
+classes. The detector uses the 5xx count, falling back to event counts
+for historical data. Delivery uses bounded retries. Shutdown drains
+completed windows and discards the partial window.
+
+The request_metrics primary key is service_name and timestamp. The
+first write wins on replay. Use one publisher per service name because
+this format has no replica identifier. Cleanup runs at startup and
+hourly. METRICS_RETENTION_DAYS defaults to 7 and accepts 1–3650.
+Cleanup applies to the database. Previously exported feedback files
+have a separate lifecycle.
+
 ## Optional predicted root cause
 
 GET /api/incidents/{incident_id} omits incident.root_cause_prediction
-by default. Set ROOT_CAUSE_RANKER_ENABLED=true and restart the backend
-with a trusted models/root-cause.joblib and the model card's Python
-dependencies installed. The field is null if inference is unavailable.
+by default. To enable metric-backed predictions, install the backend RAG
+dependencies and datasets/requirements-rca.txt, provision a trusted
+models/root-cause.joblib, cached base MiniLM and the frozen v3 training
+cases (batch-1000, batch-3000 and RCAEval). Run the
+[parity check](BENCHMARKS.md#live-request-metrics-and-ranker-parity)
+with the test fixtures. Once parity holds, set ROOT_CAUSE_RANKER_ENABLED=true
+and restart the backend. The first metric-backed prediction builds a
+process-local hybrid search index from training faults only. Allow for
+model loading time. The field is null if inference is unavailable.
 
 ```json
 {
   "label": "predicted",
-  "evidence": "events_only",
+  "evidence": "events_and_metrics",
   "services": [{"service_name": "payment-service", "confidence": 0.64}],
   "category": "network",
   "confidence": 0.55
@@ -281,9 +315,13 @@ dependencies installed. The field is null if inference is unavailable.
 
 Up to three candidates are ordered by decreasing independent confidence.
 The outer confidence belongs to the category. All scores are uncalibrated
-estimates in [0,1]. The backend uses up to 2,000 events in the 120 seconds
-ending at last_seen, separating demo services from registered non-demo
-services. Missing metrics, BARO and retrieval inputs are zero-filled.
+estimates in [0,1]. The backend reads candidate-service events and
+stored window starts from 120 seconds before first_seen through last_seen
+inclusive. It separates demo services from registered non-demo services.
+When metrics exist, the simple detector requires two earlier observations.
+No detection yields null. A completed window may arrive after the first
+detail request. With no stored windows, events_only uses at most 2,000
+recent events from the last 120 seconds and zero-fills missing signals.
 This read-only prediction leaves event payloads and incident status unchanged.
 
 ## Suspect changes

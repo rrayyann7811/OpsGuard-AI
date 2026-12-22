@@ -52,6 +52,14 @@ export function installRuntime(app, service, env, fail) {
     if (req.get("authorization") !== `Bearer ${key}`)
       return res.sendStatus(403);
     const name = req.params.name;
+    if (
+      name === "metrics" &&
+      Number.isSafeInteger(req.body?.start) &&
+      Math.abs(Date.now() - req.body.start) < 5000
+    ) {
+      app.locals.metrics?.reset(req.body.start);
+      return res.sendStatus(204);
+    }
     if (name === "off") {
       accepted = signingKey;
       currency = "USD";

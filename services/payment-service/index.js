@@ -14,7 +14,10 @@ server.headersTimeout = 5000;
 for (const signal of ["SIGINT", "SIGTERM"])
   process.on(signal, () => {
     server.close(async () => {
-      await app.locals.publisher?.flush();
+      await Promise.all([
+        app.locals.publisher?.flush(),
+        app.locals.metrics?.close(),
+      ]);
       process.exit(0);
     });
     setTimeout(() => process.exit(1), 6000).unref();

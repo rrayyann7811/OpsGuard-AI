@@ -3,6 +3,7 @@ import express from "express";
 import { randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import {
+  requestMetrics,
   createLocalPublisher,
   createPublisher,
   incidentEvent,
@@ -123,6 +124,16 @@ export function createApp(
       })
     : null;
   app.locals.publisher = queue;
+  if (remote)
+    app.locals.metrics = requestMetrics(
+      service,
+      httpTransport({
+        url: env.INCIDENT_INGESTION_URL,
+        token: env.INCIDENT_WEBHOOK_TOKEN,
+        metrics: true,
+      }),
+      onFailure,
+    );
   function sendEvent(event) {
     void local(event);
     if (queue) void queue(event);
@@ -135,8 +146,10 @@ export function createApp(
       const duration = Math.round((performance.now() - started) * 100) / 100;
       // Only route templates are logged: query strings, IDs and bodies may contain secrets.
       const path = req.route?.path ?? "/unmatched";
+      const at = Date.now();
+      app.locals.metrics?.record(at, path, res.statusCode, duration);
       log({
-        timestamp: new Date().toISOString(),
+        timestamp: new Date(at).toISOString(),
         service_name: service,
         level:
           res.statusCode >= 500

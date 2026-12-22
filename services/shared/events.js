@@ -265,6 +265,7 @@ export function httpTransport({
   url,
   token,
   fetcher = fetch,
+  metrics = false,
   attempts = 4,
   attemptTimeoutMs = 500,
   random = Math.random,
@@ -279,7 +280,8 @@ export function httpTransport({
     throw new Error("Invalid incident ingestion URL");
   if (!token) throw new Error("Incident webhook token is required");
   target.pathname = target.pathname.replace(/\/$/, "");
-  if (!target.pathname.endsWith("/batch")) target.pathname += "/batch";
+  if (metrics) target.pathname = "/api/metrics";
+  else if (!target.pathname.endsWith("/batch")) target.pathname += "/batch";
   return async (batch, { signal, sent = batch.map(() => false) }) => {
     const deadline = AbortSignal.any([signal, AbortSignal.timeout(5000)]);
     let remaining = batch.map((_, index) => index);
@@ -328,5 +330,93 @@ export function httpTransport({
       }
     }
     return sent;
+  };
+}
+
+// Bucket by completion time, including empty windows. Exact nearest-rank percentiles.
+export function requestMetrics(
+  service,
+  transport,
+  onFailure,
+  clock = Date.now,
+) {
+  let start = Math.floor(clock() / 10000) * 10000,
+    samples = [],
+    client = 0,
+    server = 0,
+    timer;
+  const pending = new Set();
+  function advance(at) {
+    const batch = [];
+    if (at - start >= 1010000) {
+      start += Math.floor((at - start) / 10000 - 100) * 10000;
+      samples = [];
+      client = server = 0;
+      onFailure();
+    }
+    while (at >= start + 10000) {
+      samples.sort((a, b) => a - b);
+      const n = samples.length;
+      const percentile = (p) => samples[Math.ceil(n * p) - 1] ?? null;
+      batch.push({
+        service_name: service,
+        timestamp: new Date(start).toISOString(),
+        seconds: 10,
+        requests: n,
+        count_4xx: client,
+        count_5xx: server,
+        request_rate: n / 10,
+        error_rate: n ? (client + server) / n : 0,
+        p50_ms: percentile(0.5),
+        p95_ms: percentile(0.95),
+      });
+      start += 10000;
+      samples = [];
+      client = server = 0;
+    }
+    if (!batch.length) return;
+    const job = transport(batch, { signal: AbortSignal.timeout(5000) })
+      .then((sent) => {
+        if (!sent.every(Boolean)) onFailure();
+      })
+      .catch(onFailure)
+      .finally(() => pending.delete(job));
+    pending.add(job);
+  }
+  function schedule() {
+    clearTimeout(timer);
+    timer = setTimeout(
+      () => {
+        advance(clock());
+        schedule();
+      },
+      Math.max(1, start + 10000 - clock()),
+    ).unref();
+  }
+  schedule();
+  return {
+    reset(at) {
+      start = at;
+      samples = [];
+      client = server = 0;
+      schedule();
+    },
+    record(at, path, status, ms) {
+      if (
+        at < start ||
+        path.startsWith("/health") ||
+        path.startsWith("/simulate")
+      )
+        return;
+      advance(at);
+      samples.push(ms);
+      if (status >= 500) server++;
+      else if (status >= 400) client++;
+    },
+    async close() {
+      clearTimeout(timer);
+      advance(clock());
+      await Promise.all(pending);
+    },
   };
 }
