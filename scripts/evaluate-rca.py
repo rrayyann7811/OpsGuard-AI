@@ -54,12 +54,12 @@ def training_stats(train):
     return {source: vote(rows) for source, rows in labels.items()}, candidates
 
 
-def mcnemar(rows):
-    """Exact two-sided McNemar for paired top-1 predictions vs BARO."""
+def mcnemar(rows, k=1):
+    """Exact two-sided McNemar for paired top-k predictions vs BARO."""
     wins = losses = 0
     for target, ranking, baro in rows:
-        hit = target in ranking[:1]
-        reference = target in baro[:1]
+        hit = target in ranking[:k]
+        reference = target in baro[:k]
         wins += hit and not reference
         losses += reference and not hit
     n = wins + losses

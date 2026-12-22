@@ -26,13 +26,19 @@ The public dashboard uses a stateless, read-only API. Empty counts say nothing a
 
 ## Measured results
 
-| Evaluation | Result |
-| --- | ---: |
-| [Loghub template grouping](docs/BENCHMARKS.md#template-grouping), alert reduction | 96.70% |
-| [Public postmortems](docs/BENCHMARKS.md#public-postmortem-retrieval), hybrid macro precision@3 | 0.280 |
-| [Generated test_b](docs/BENCHMARKS.md#requiring-a-firing-slo-alert-at-outage-opening), ranker top-1 on multi-service faults | 55/80 |
-| Same generated faults, exactly one outage after SLO gating | 77/80 |
-| Same generated batch, baselines with an outage | 3/20 |
+| Data source | Evaluation | Result |
+| --- | --- | --- |
+| Generated data | [test_b](docs/BENCHMARKS.md#simple-detector), top-1 | Ranker 55/80 vs BARO 16/80 |
+| Public benchmark | [RCAEval Sock Shop](docs/BENCHMARKS.md#frozen-rcaeval-transfer), held-out cases, top-1 | Ranker 10/18 vs BARO 11/18 |
+| Public benchmark | [RCAEval Online Boutique](docs/BENCHMARKS.md#frozen-rcaeval-transfer), unseen system, top-1 | Ranker 46/90 vs BARO 46/90 |
+| Public benchmark | [RCAEval Train Ticket](docs/BENCHMARKS.md#frozen-rcaeval-transfer), unseen system, top-1 | Ranker 16/90 vs BARO 12/90 |
+| Public benchmark | [Loghub](docs/BENCHMARKS.md#loghub-20-grouping-at-scale), mean grouping accuracy on 9 unseen systems, original 2k sample | Legacy 0.229000 vs current 0.812778 |
+| Public benchmark | [Loghub template grouping](docs/BENCHMARKS.md#template-grouping), alert reduction | 96.70% |
+| Public benchmark | [Public postmortems](docs/BENCHMARKS.md#public-postmortem-retrieval), hybrid macro precision@3 | 0.280 |
+| Generated data | [test_b](docs/BENCHMARKS.md#requiring-a-firing-slo-alert-at-outage-opening), faults with exactly one outage after SLO gating | 77/80 |
+| Generated data | [test_b](docs/BENCHMARKS.md#requiring-a-firing-slo-alert-at-outage-opening), baselines with an outage | 3/20 |
+
+The ranker's advantage on generated faults did not carry over consistently to the public benchmarks. See [top-3 scores, confidence intervals and paired tests](docs/BENCHMARKS.md#frozen-rcaeval-transfer).
 
 ## Checks
 
@@ -50,7 +56,7 @@ for suite in anomaly embeddings ranker; do
 done
 ```
 
-Local results (passed / skipped) — backend 559 / 5, services 41 / 0, frontend 70 / 4, agent 3 / 1, datagen 25 / 0, feasibility and LLM 27 / 0, anomaly 3 / 0, embeddings 6 / 0, ranker 4 / 0.
+Local results (passed / skipped) — backend 559 / 5, services 41 / 0, frontend 70 / 4, agent 3 / 1, datagen 25 / 0, feasibility and LLM 27 / 0, anomaly 3 / 0, embeddings 6 / 0, ranker 5 / 0.
 
 ## Current limitations
 
