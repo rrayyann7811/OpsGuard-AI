@@ -172,6 +172,10 @@ def emit(db, row, action):
     )
 
 
+def recent_unassigned(model, start, at, span):
+    return model.outage_id.is_(None) & start.between(at - span, at)
+
+
 def evaluate(factory, config, at=None):
     at = at or now()
     # Model loading and inference can be slow. Never hold the writer lock for them.
@@ -182,7 +186,14 @@ def evaluate(factory, config, at=None):
             .outerjoin(
                 InvestigationFeedback, InvestigationFeedback.incident_id == Incident.id
             )
-            .where(Incident.outage_id.is_(None))
+            .where(
+                recent_unassigned(
+                    Incident,
+                    Incident.first_seen,
+                    at,
+                    timedelta(seconds=config.outage_window_seconds),
+                )
+            )
         )
         if not config.root_cause_ranker_enabled:
             query = query.where(InvestigationFeedback.incident_id.is_not(None))
@@ -217,18 +228,14 @@ def evaluate(factory, config, at=None):
         reconcile(db, config, at, lambda row: predictions.get(row.id))
 
 
-def component(graph, name):
-    seen = {name}
-    todo = [name]
-    while todo:
-        node = todo.pop()
-        for other in set(graph.get(node, ())) | {
-            s for s, deps in graph.items() if node in deps
-        }:
-            if other not in seen:
-                seen.add(other)
-                todo.append(other)
-    return seen
+def neighbors(graph):
+    edges = {name: set() for name in graph}
+    for name, deps in graph.items():
+        for dep in deps:
+            if dep != name:
+                edges[name].add(dep)
+                edges.setdefault(dep, set()).add(name)
+    return edges
 
 
 def origin(graph, services, rank):
@@ -238,96 +245,123 @@ def origin(graph, services, rank):
 
 def reconcile(db, config, at, predictor):
     graph = {s.name: s.depends_on or [] for s in db.scalars(select(Service))}
-    # Closed members need one final pass while their outage is open.
+    span = timedelta(seconds=config.outage_window_seconds)
+    edges = neighbors(graph)
     active = select(Outage.id).where(Outage.resolved.is_(None))
+
+    # Assigned rows still need status propagation after their joining window.
+    def candidates(model, start, live):
+        yield from db.scalars(
+            select(model).where(recent_unassigned(model, start, at, span))
+        )
+        yield from db.scalars(
+            select(model).where(
+                or_(
+                    model.outage_id.in_(active),
+                    model.outage_id.is_not(None) & live,
+                )
+            )
+        )
+
     pending = {}
-    for i in db.scalars(
-        select(Incident).where(
-            or_(
-                Incident.outage_id.is_(None),
-                Incident.status != "RESOLVED",
-                Incident.outage_id.in_(active),
-            )
-        )
-    ):
-        pending["incident:" + i.id] = (i.first_seen, i.service_name, i.status, i)
-    for a in db.scalars(
-        select(Alert).where(
-            or_(
-                Alert.outage_id.is_(None),
-                Alert.resolved.is_(None),
-                Alert.outage_id.in_(active),
-            )
-        )
-    ):
-        pending[f"alert:{a.id}"] = (
-            a.started,
-            a.service,
-            "RESOLVED" if a.resolved else "FIRING",
-            a,
-        )
-    if not pending:
-        return
-    ids = {row.outage_id for _, _, _, row in pending.values() if row.outage_id}
-    fresh_starts = [t for t, _, _, row in pending.values() if not row.outage_id]
-    filters = [Outage.resolved.is_(None)]
-    if fresh_starts:
-        span = timedelta(seconds=config.outage_window_seconds)
-        filters.append(
-            Outage.started.between(min(fresh_starts) - span, max(fresh_starts) + span)
-        )
-    groups = list(
-        db.scalars(select(Outage).where(or_(*filters)).order_by(Outage.started))
-    )
-    assigned = {g.id: g for g in groups}
-    for missing in ids - assigned.keys():
-        assigned[missing] = db.get(Outage, missing)
-        groups.append(assigned[missing])
-    for key, (start, name, status, row) in sorted(
-        pending.items(), key=lambda x: x[1][0]
-    ):
-        g = assigned.get(row.outage_id)
-        if g:
-            if any(m["key"] == key and m["status"] == status for m in g.members):
-                continue
-        else:
-            connected = component(graph, name)
-            g = next(
-                (
-                    x
-                    for x in groups
-                    if x.members[0]["service"] in connected
-                    and max(start, datetime.fromisoformat(x.members[-1]["time"]))
-                    - min(start, x.started)
-                    <= timedelta(seconds=config.outage_window_seconds)
-                ),
-                None,
-            )
-        fresh = g is None
-        if fresh:
-            g = Outage(started=start, members=[], ranked=False)
-            groups.append(g)
+    assigned = {}
+
+    def collect(row, key, start, name, status):
         member = dict(key=key, service=name, time=start.isoformat(), status=status)
         if isinstance(row, Alert):
             member["objective"] = row.objective
-        g.members = sorted(
-            [m for m in g.members if m["key"] != key] + [member],
-            key=lambda m: m["time"],
+        if row.outage_id is None:
+            pending.setdefault(name, []).append((member, row))
+        else:
+            assigned.setdefault(row.outage_id, []).append((member, row))
+
+    for i in candidates(Incident, Incident.first_seen, Incident.status != "RESOLVED"):
+        collect(i, "incident:" + i.id, i.first_seen, i.service_name, i.status)
+    for a in candidates(Alert, Alert.started, Alert.resolved.is_(None)):
+        collect(
+            a,
+            f"alert:{a.id}",
+            a.started,
+            a.service,
+            "RESOLVED" if a.resolved else "FIRING",
         )
-        g.started = min(start, g.started)
-        rank = g.origin if g.ranked else None
-        if not rank and isinstance(row, Incident):
-            result = predictor(row)
-            if result and result.get("services"):
-                rank = result["services"][0]["service_name"]
-                g.ranked = True
-        g.origin = origin(graph, [m["service"] for m in g.members], rank)
-        g.resolved = None
+    if not pending and not assigned:
+        return
+
+    def persist(group, additions):
+        fresh = group is None
         if fresh:
-            db.add(g)
-        emit(db, g, "open" if fresh else "update")
-        row.outage_id = g.id
-    for g in groups:
-        if not g.resolved and all(m["status"] == "RESOLVED" for m in g.members):
-            g.resolved = at
-            emit(db, g, "resolve")
+            group = Outage(members=[], ranked=False)
+        members = {m["key"]: m for m in group.members}
+        rank = group.origin if group.ranked else None
+        for member, row in additions:
+            members[member["key"]] = member
+            if not rank and isinstance(row, Incident) and row.outage_id is None:
+                result = predictor(row)
+                if result and result.get("services"):
+                    rank = result["services"][0]["service_name"]
+        timeline = sorted(members.values(), key=lambda m: (m["time"], m["key"]))
+        if timeline == group.members:
+            return
+        group.members = timeline
+        group.started = datetime.fromisoformat(timeline[0]["time"])
+        group.ranked = bool(rank)
+        group.origin = origin(graph, [m["service"] for m in timeline], rank)
+        group.resolved = None
+        if fresh:
+            db.add(group)
+        emit(db, group, "open" if fresh else "update")
+        for _, row in additions:
+            row.outage_id = group.id
+        if all(m["status"] == "RESOLVED" for m in timeline):
+            group.resolved = at
+            emit(db, group, "resolve")
+
+    # Expand through affected services only. Revisit earlier candidates when
+    # a later bridge joins, without traversing any unaffected intermediate.
+    def expand(services, earliest=datetime.min, latest=datetime.max):
+        todo = list(services)
+        visited = set()
+        batch = []
+        while todo:
+            for name in edges.get(todo.pop(), ()):
+                if name in visited or name not in pending:
+                    continue
+                visited.add(name)
+                for member, row in pending.pop(name):
+                    if earliest <= datetime.fromisoformat(member["time"]) <= latest:
+                        batch.append((member, row))
+                        todo.append(name)
+                    else:
+                        pending.setdefault(name, []).append((member, row))
+        return sorted(batch, key=lambda pair: (pair[0]["time"], pair[0]["key"]))
+
+    # A recent member may be up to one additional span after an existing start.
+    query = (
+        select(Outage)
+        .where(or_(Outage.resolved.is_(None), Outage.started >= at - 2 * span))
+        .order_by(Outage.started, Outage.id)
+    )
+    groups = list(db.scalars(query))
+    loaded = {g.id for g in groups}
+    groups.extend(db.get(Outage, uid) for uid in assigned.keys() - loaded)
+    for group in groups:
+        updates = assigned.get(group.id, [])
+        if pending:
+            updates.extend(
+                expand(
+                    {m["service"] for m in group.members},
+                    datetime.fromisoformat(group.members[-1]["time"]) - span,
+                    group.started + span,
+                )
+            )
+        persist(group, updates)
+
+    while pending:
+        # A seed is included only if reached back through an affected neighbour.
+        seed = next(iter(pending))
+        batch = expand([seed])
+        if batch:
+            persist(None, batch)
+        else:
+            pending.pop(seed)

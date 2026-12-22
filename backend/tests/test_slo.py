@@ -5,6 +5,7 @@ import pytest
 from app.models import (
     Alert,
     Audit,
+    Incident,
     Notification,
     Outage,
     RequestMetric,
@@ -66,7 +67,7 @@ def test_restart(api):
     with factory() as db:
         alerts = db.scalars(select(Alert)).all()
         assert len(alerts) == 2 and all(a.resolved for a in alerts)
-        assert db.scalars(select(Outage)).one().resolved
+        assert not db.scalar(select(Outage))
         assert (
             len(
                 db.scalars(
@@ -75,11 +76,14 @@ def test_restart(api):
             )
             == 4
         )
-        assert db.scalars(
-            select(Notification.action)
-            .where(Notification.kind == "outage")
-            .order_by(Notification.id)
-        ).all() == ["open", "update", "update", "update", "resolve"]
+        assert (
+            db.scalars(
+                select(Notification.action)
+                .where(Notification.kind == "outage")
+                .order_by(Notification.id)
+            ).all()
+            == []
+        )
 
 
 def test_connected(api):
@@ -90,7 +94,7 @@ def test_connected(api):
         post(client, dict(event(), service_name=s))
     evaluate(factory, settings)
     items = client.get("/api/outages").json()["items"]
-    assert len(items) == 2
+    assert len(items) == 1
     assert next(g for g in items if len(g["members"]) == 2)["origin"] == name
 
 
@@ -148,21 +152,128 @@ def test_outage_link_and_boundary(api, monkeypatch):
         "app.slo.prediction",
         lambda *_: {"services": [{"service_name": "order-service"}]},
     )
+    with factory.begin() as db:
+        db.get(Service, "order-service").depends_on = [name]
     uid = post(client)["incident"]["id"]
     evaluate(factory, settings)
-    g = client.get("/api/outages").json()["items"][0]
-    assert g["origin"] == "order-service" and g["ranked"]
-    assert (
-        client.get("/api/incidents/" + uid).json()["incident"]["outage_id"] == g["id"]
-    )
+    with factory() as db:
+        t = db.get(Incident, uid).first_seen
+        assert not db.scalar(select(Outage))
+        assert not db.scalar(select(Notification))
     with factory.begin() as db:
         db.add(
             Alert(
-                service=name,
-                started=now() + timedelta(seconds=121),
+                service="order-service",
+                started=t + timedelta(seconds=120),
                 rates=[20] * 4,
                 objective="latency",
             )
         )
-    evaluate(factory, settings)
-    assert len(client.get("/api/outages").json()["items"]) == 2
+    evaluate(factory, settings, t + timedelta(seconds=120))
+    g = client.get("/api/outages").json()["items"][0]
+    assert g["origin"] == "order-service" and g["ranked"]
+    settings.root_cause_ranker_enabled = False
+    assert (
+        client.get("/api/incidents/" + uid).json()["incident"]["outage_id"] == g["id"]
+    )
+    with factory.begin() as db:
+        notice = db.scalars(select(Notification)).one()
+        assert notice.action == "open" and len(notice.payload["members"]) == 2
+        db.get(Incident, uid).status = "RESOLVED"
+        db.scalar(select(Alert)).resolved = t + timedelta(seconds=150)
+    for delta in (150, 180):
+        evaluate(factory, settings, t + timedelta(seconds=delta))
+    with factory() as db:
+        assert db.scalars(
+            select(Notification.action).order_by(Notification.id)
+        ).all() == ["open", "update", "resolve"]
+
+
+def test_expired_unassigned_never_scored_or_linked(api, monkeypatch):
+    client, factory, settings = api
+    settings.root_cause_ranker_enabled = True
+    seen = []
+    monkeypatch.setattr(
+        "app.slo.prediction", lambda db, row, enabled: seen.append(row.id)
+    )
+    uid = post(client)["incident"]["id"]
+    other = post(client, dict(event(), service_name="order-service"))["incident"]["id"]
+    t = now()
+    with factory.begin() as db:
+        db.get(Service, "order-service").depends_on = [name]
+        db.get(Incident, uid).first_seen = t - timedelta(seconds=121)
+    evaluate(factory, settings, t)
+    evaluate(factory, settings, t + timedelta(seconds=150))
+    assert seen == [other]
+    with factory() as db:
+        assert not db.scalar(select(Outage))
+        assert not db.scalar(select(Notification))
+
+
+def test_chain_requires_affected_intermediates(api):
+    _, factory, settings = api
+    t = now()
+    with factory.begin() as db:
+        for name, deps in zip("abcd", [["b"], ["c"], ["d"], []]):
+            db.add(Service(name=name, display_name=name, depends_on=deps))
+
+    def add(names):
+        with factory.begin() as db:
+            for s in names:
+                db.add(
+                    Incident(
+                        service_name=s,
+                        first_seen=t,
+                        last_seen=t,
+                        title=s,
+                        severity="high",
+                        error_signature=s,
+                        error_type=s,
+                        error_message=s,
+                    )
+                )
+        evaluate(factory, settings, t)
+
+    add("ad")
+    with factory() as db:
+        assert not db.scalar(select(Outage))
+        assert not db.scalar(select(Notification))
+    add("b")
+    with factory() as db:
+        assert {m["service"] for m in db.scalars(select(Outage)).one().members} == {
+            "a",
+            "b",
+        }
+        assert (
+            db.scalar(select(Incident).where(Incident.service_name == "d")).outage_id
+            is None
+        )
+    add("c")
+    with factory() as db:
+        assert {m["service"] for m in db.scalars(select(Outage)).one().members} == set(
+            "abcd"
+        )
+        assert db.scalars(
+            select(Notification.action).order_by(Notification.id)
+        ).all() == ["open", "update"]
+
+
+def test_replay_counts_distinct_services_in_run_time():
+    import runpy
+    from pathlib import Path
+
+    replay = runpy.run_path(
+        str(Path(__file__).resolve().parents[2] / "scripts/slo_replay.py")
+    )["replay"]
+    row = dict(
+        service_name=name,
+        timestamp="2020-01-01T00:00:00Z",
+        message="failed",
+        error_type="Error",
+    )
+    events = [row, dict(row, message="timeout")]
+    assert replay(events, [], name) == ([], 0, 1, None)
+    events.append(
+        dict(row, service_name="order-service", timestamp="2020-01-01T00:02:00Z")
+    )
+    assert replay(events, [], name) == ([], 1, 2, name)
