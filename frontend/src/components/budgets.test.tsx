@@ -13,7 +13,7 @@ it('shows budgets and timelines to viewers and allows admin edits', async () => 
   const signal = { remaining: 75, rates: [2, 1, 1, 1] };
   const budget = {
     service: 'checkout',
-    targets: { availability: 99, latency_ms: 500, latency_target: 99 },
+    targets: { availability: 99, latency_ms: 500, latency_target: 99, min_requests: 10 },
     availability: signal,
     latency: signal,
   };
@@ -49,6 +49,7 @@ it('shows budgets and timelines to viewers and allows admin edits', async () => 
   try {
     await act(async () => root.render(render('viewer')));
     expect(host.textContent).toContain('75.0% remaining');
+    expect(host.textContent).toContain('Minimum 10 requests');
     expect(host.textContent).toContain('incident:123');
     expect(host.textContent).toContain(
       'Services without an SLO can join an outage but cannot start one',
@@ -57,10 +58,16 @@ it('shows budgets and timelines to viewers and allows admin edits', async () => 
     expect(host.querySelector('#slos')).not.toBeNull();
     expect(host.querySelector('form')).toBeNull();
     await act(async () => root.render(render('admin')));
+    const minimum = host.querySelector<HTMLInputElement>('input[name="min_requests"]')!;
+    expect(minimum.value).toBe('10');
+    minimum.value = '';
     await act(async () => host.querySelector('form')!.requestSubmit());
     expect(fetcher).toHaveBeenCalledWith(
       expect.stringContaining('/api/slos/checkout'),
-      expect.objectContaining({ method: 'PUT' }),
+      expect.objectContaining({
+        method: 'PUT',
+        body: expect.stringContaining('"min_requests":null'),
+      }),
     );
   } finally {
     await act(async () => root.unmount());

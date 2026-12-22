@@ -1967,3 +1967,58 @@ Seed 44 added the payment run to training and held out cart. No method
 abstained. Both rankers missed cart (0/0 discordant pairs, exact p = 1).
 One held-out fault cannot establish whether learning from history helps.
 Run the full campaign before drawing comparisons across fault types.
+
+### Calibrated Astronomy Shop smoke
+
+On 22 December 2026 the [trial](../deploy/otel-demo/README.md) ran in
+minimal mode with seed 44. Both faults were injected at 100%. The original
+payment interval ended with only 15 payment requests in the available
+complete windows, including six errors. At 99.9% availability that gives
+400× burn, but every window fell below the 100-request gate.
+
+| Measure | Original | Calibrated |
+| --- | ---: | ---: |
+| New alerts in one baseline | 3 | 0 |
+| Faults with a new alert | 1/2 | 2/2 |
+| Payment availability delay | missed | 23.86 s |
+| Cart first alert | availability, 58.66 s | latency, 119.82 s |
+| Median delay among detections | 58.66 s | 71.84 s |
+| Distinct outages overlapping measurements | 1 across all runs | 1 during payment |
+
+The rerun increased load from 5 to 25 users and doubled measurement
+intervals from 60 to 120 seconds. Cart barely qualified. These changes
+prevent attributing the difference solely to calibration. The Wilson
+95% interval for 2/2 detections is 34.2–100%. Frozen top-1 was 1/2
+[9.5, 90.5]% vs BARO 0/2 [0, 65.8]% (exact McNemar p = 1).
+Both and the history ranker missed the single held-out cart fault.
+
+Trial burn pairs were compressed to 120/60 and 240/120 seconds with
+a 30-second recovery hold and alert-only outage recovery. After payment,
+two telemetry slots were missing and additional alerts fired outside
+measurement. Recovery polling waited 322.76 seconds before cart's quiet
+period. All six checks finished clear without a timeout.
+
+The shortened no-flag warm-up covered 24/24 ten-second slots from
+16:19 to 16:23 UTC, after the last container restart. All three measured
+intervals had continuous coverage. The full campaign uses 30 minutes.
+These values come from cal-smoke/calibration.json. The p95 estimate
+weights window p95s by requests. The latency objective was 95% throughout.
+
+| Service | Requests/s | Errors (%) | p95 (ms) | Availability (%) | Threshold (ms) | Minimum requests |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| ad | 0.400 | 0.000 | 50 | 99 | 63 | 12 |
+| cart | 2.825 | 0.000 | 100 | 99 | 125 | 84 |
+| checkout | 0.492 | 0.000 | 500 | 99 | 625 | 14 |
+| currency | 0.867 | 0.000 | 5 | 99 | 50 | 26 |
+| email | 0.292 | 0.000 | 100 | 99 | 125 | 10 |
+| flagd | 16.538 | 0.000 | 5 | 99 | 50 | 100 |
+| flagd-ui | 0.096 | 0.000 | 10 | 99 | 50 | 10 |
+| frontend | 10.517 | 0.000 | 500 | 99 | 625 | 100 |
+| frontend-proxy | 5.533 | 0.000 | 500 | 99 | 625 | 100 |
+| image-provider | 0.200 | 0.000 | 5 | 99 | 50 | 10 |
+| payment | 0.287 | 0.000 | 50 | 99 | 63 | 10 |
+| product-catalog | 5.954 | 0.000 | 1000 | 99 | 1250 | 100 |
+| quote | 0.296 | 0.000 | 50 | 99 | 63 | 10 |
+| recommendation | 0.496 | 0.000 | 250 | 99 | 313 | 14 |
+| shipping | 0.592 | 0.000 | 100 | 99 | 125 | 17 |
+| telemetry-docs | 0.200 | 0.000 | 5 | 99 | 50 | 10 |

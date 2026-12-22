@@ -25,6 +25,7 @@ router = APIRouter(prefix="/api")
 
 
 class Targets(BaseModel):
+    min_requests: int | None = Field(None, ge=1, le=2147483647)
     availability: float = Field(gt=0, lt=100)
     latency_ms: float = Field(gt=0, allow_inf_nan=False)
     latency_target: float = Field(gt=0, lt=100)
@@ -32,11 +33,16 @@ class Targets(BaseModel):
 
 def configure(db, name, body, actor):
     lock_write(db)
+    return save_targets(db, name, body, actor)
+
+
+def save_targets(db, name, body, actor):
+    """Apply an edit inside a transaction already holding the writer lock."""
     if not db.get(Service, name):
         raise ValueError("Unknown service")
-    db.merge(SLO(service=name, **body.model_dump()))
+    saved = db.merge(SLO(service=name, **body.model_dump(exclude_unset=True)))
     audit(db, actor, "slo.set", name)
-    return body.model_dump()
+    return dict(body.model_dump(), min_requests=saved.min_requests)
 
 
 @router.put("/slos/{name}")
@@ -110,7 +116,9 @@ def signals(rows, slo, at, config):
                 target,
                 threshold,
             )
-            rates.append(rate if n >= config.slo_min_requests else None)
+            rates.append(
+                rate if n >= (slo.min_requests or config.slo_min_requests) else None
+            )
         yield key, rates
 
 
@@ -159,6 +167,23 @@ def dashboard(db=Depends(get_db)):
                 )
         items.append(item)
     return dict(items=items, windows=config.slo_windows)
+
+
+@router.get("/slos/status")
+def open_counts(db=Depends(get_db)):
+    alerts, outages = db.execute(
+        select(
+            select(func.count())
+            .select_from(Alert)
+            .where(Alert.resolved.is_(None))
+            .scalar_subquery(),
+            select(func.count())
+            .select_from(Outage)
+            .where(Outage.resolved.is_(None))
+            .scalar_subquery(),
+        )
+    ).one()
+    return dict(open_alerts=alerts, open_outages=outages)
 
 
 @router.get("/outages")
@@ -327,7 +352,10 @@ def reconcile(db, config, at, predictor):
         emit(db, group, "open" if fresh else "update", at)
         for _, row in additions:
             row.outage_id = group.id
-        if all(m["status"] == "RESOLVED" for m in timeline):
+        required = timeline
+        if getattr(config, "slo_outage_alerts_only", False):
+            required = [m for m in timeline if m["key"].startswith("alert:")]
+        if required and all(m["status"] == "RESOLVED" for m in required):
             group.resolved = at
             emit(db, group, "resolve", at)
 

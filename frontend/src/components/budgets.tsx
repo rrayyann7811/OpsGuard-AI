@@ -12,7 +12,7 @@ const fields = {
   latency_ms: 'p95 limit (ms)',
   latency_target: 'Latency target %',
 };
-type Targets = Record<keyof typeof fields, number>;
+type Targets = Record<keyof typeof fields, number> & { min_requests?: number | null };
 type Signal = { remaining: number | null; rates: (number | null)[] };
 type Item = { service: string; targets: Targets | null; availability?: Signal; latency?: Signal };
 
@@ -29,7 +29,7 @@ function Editor({ item }: { item: Item }) {
           const response = await sessionFetch(apiUrl + '/api/slos/' + item.service, {
             method: 'PUT',
             headers: sessionHeaders(),
-            body: JSON.stringify(body),
+            body: JSON.stringify({ ...body, min_requests: body.min_requests || null }),
           });
           setMessage(response.ok ? 'Saved' : 'Could not save. Check targets and permissions.');
         } catch {
@@ -47,10 +47,22 @@ function Editor({ item }: { item: Item }) {
             min="0.000001"
             max={key === 'latency_ms' ? undefined : 99.999999}
             step="any"
-            defaultValue={item.targets?.[key as keyof Targets]}
+            defaultValue={item.targets?.[key as keyof typeof fields]}
           />
         </label>
       ))}
+      <label>
+        Minimum requests per window
+        <input
+          name="min_requests"
+          type="number"
+          min="1"
+          max="2147483647"
+          step="1"
+          placeholder="Use server default"
+          defaultValue={item.targets?.min_requests ?? ''}
+        />
+      </label>
       <button>Save targets</button>
       <span role="status">{message}</span>
     </form>
@@ -74,7 +86,12 @@ export function Budgets() {
       {error && <p>{error}</p>}
       {data?.items?.map((item) => (
         <section className="account-row" key={item.service}>
-          <strong>{item.service}</strong>
+          <strong>
+            {item.service}
+            {item.targets?.min_requests != null && (
+              <small> · Minimum {item.targets.min_requests} requests</small>
+            )}
+          </strong>
           {item.targets ? (
             (['availability', 'latency'] as const).map((key) => {
               const signal = item[key];

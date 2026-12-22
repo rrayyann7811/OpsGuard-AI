@@ -9,7 +9,9 @@ from pathlib import Path
 import random
 import signal
 import time
-from urllib.request import Request, urlopen
+from http.cookiejar import CookieJar
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen, build_opener, HTTPCookieProcessor
 from uuid import uuid4
 
 FLAGS = {
@@ -61,6 +63,31 @@ class FlagUI:
         with urlopen(req, timeout=10) as response:
             return json.load(response)
 
+    def reset(self):
+        config = self.request("read")
+        changed = False
+        for entry in config["flags"].values():
+            if "off" not in entry.get("variants", {}):
+                continue
+            values, key = selector(entry)
+            if values[key] != "off" or entry["defaultVariant"] != "off":
+                values[key] = entry["defaultVariant"] = "off"
+                changed = True
+        if changed:
+            self.request("write", config)
+            for _ in range(20):
+                if self.idle():
+                    return
+                time.sleep(0.25)
+            raise RuntimeError("Flag reset failed")
+
+    def idle(self):
+        return all(
+            current(entry) == entry["defaultVariant"] == "off"
+            for entry in self.request("read")["flags"].values()
+            if "off" in entry.get("variants", {})
+        )
+
     def set(self, name, variant):
         config = self.request("read")
         entry = config["flags"][name]
@@ -80,49 +107,136 @@ def now():
     return datetime.now(timezone.utc).isoformat()
 
 
-def campaign(args, ui):
-    schedule = plan(args.runs, args.seed, args.flags)
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    campaign_id = str(uuid4())
-    with args.output.open("a") as out:
+class OpsGuard:
+    def __init__(self, url):
+        self.base = url.rstrip("/") + "/api/"
+        self.browser = build_opener(HTTPCookieProcessor(CookieJar()))
+
+    def status(self):
+        try:
+            with self.browser.open(self.base + "slos/status", timeout=10) as response:
+                return json.load(response)
+        except HTTPError as exc:
+            if exc.code != 401:
+                raise
+        data = dict(
+            email=os.environ["OPSGUARD_EMAIL"], password=os.environ["OPSGUARD_PASSWORD"]
+        )
+        req = Request(
+            self.base + "auth/login",
+            data=json.dumps(data).encode(),
+            headers={"Content-Type": "application/json", "X-CSRF-Token": "login"},
+        )
+        with self.browser.open(req, timeout=10):
+            pass
+        with self.browser.open(self.base + "slos/status", timeout=10) as response:
+            return json.load(response)
+
+
+def append(path, row):
+    with path.open("a") as out:
+        print(json.dumps(row), file=out, flush=True)
+        os.fsync(out.fileno())
+
+
+def wait_clear(api, seconds, log, index, phase):
+    started = time.monotonic()
+    while True:
+        status = api.status()
+        elapsed = time.monotonic() - started
+        clear = status["open_alerts"] == status["open_outages"] == 0
+        if clear or elapsed >= seconds:
+            append(
+                log,
+                dict(
+                    index=index,
+                    phase=phase,
+                    at=now(),
+                    seconds=round(elapsed, 3),
+                    timeout=not clear,
+                    **status,
+                ),
+            )
+            if not clear:
+                raise TimeoutError(
+                    f"Run {index}: OpsGuard still active after {elapsed:.1f}s. See {log}"
+                )
+            return elapsed
+        time.sleep(min(5, seconds - elapsed))
+
+
+def resume(path, schedule, seed):
+    rows = (
+        [json.loads(line) for line in path.read_text().splitlines()]
+        if path.exists()
+        else []
+    )
+    campaign_id = rows[0]["campaign"] if rows else str(uuid4())
+    for i, row in enumerate(rows):
+        if (
+            row["campaign"] != campaign_id
+            or row["seed"] != seed
+            or row["index"] != i
+            or i >= len(schedule)
+            or row["flag"] != schedule[i]
+            or not row["end"]
+        ):
+            raise ValueError(
+                "Labels do not match this schedule. Use the original options or a new output."
+            )
+    return campaign_id, len(rows)
+
+
+def campaign(args, ui, api=None):
+    try:
+        ui.reset()
+        schedule = plan(args.runs, args.seed, args.flags)
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        campaign_id, completed = resume(args.output, schedule, args.seed)
+        log = args.output.with_suffix(".waits.jsonl")
+        if api is None:
+            api = OpsGuard(args.opsguard_url)
         for i, flag in enumerate(schedule):
+            if i < completed:
+                continue
             if i:
                 time.sleep(args.gap_seconds)
+            waited = wait_clear(api, args.max_wait_seconds, log, i, "before_quiet")
             quiet = now()
             print(i + 1, flag or "baseline", quiet, flush=True)
             time.sleep(args.quiet_seconds)
-            state = ui.request("read")["flags"]
-            for key in FLAGS.keys() & state.keys():
-                if current(state[key]) != "off":
-                    raise RuntimeError(f"Turn off {key} before running")
-            service, variant = FLAGS[flag] if flag else (None, None)
-            if flag and (
-                state[flag]["state"] != "ENABLED"
-                or variant not in state[flag]["variants"]
-            ):
-                raise RuntimeError(f"Unavailable flag {flag}")
-            try:
-                if flag:
-                    ui.set(flag, variant)
-                start = now()
-                time.sleep(args.fault_minutes * 60)
-                end = now()
-            finally:
-                if flag:
-                    ui.set(flag, "off")
-            row = dict(
-                campaign=campaign_id,
-                seed=args.seed,
-                index=i,
-                flag=flag,
-                variant=variant,
-                service=service,
-                quiet_start=quiet,
-                start=start,
-                end=end,
+            waited += wait_clear(
+                api, max(0, args.max_wait_seconds - waited), log, i, "before_run"
             )
-            print(json.dumps(row), file=out, flush=True)
-            os.fsync(out.fileno())
+            if not ui.idle():
+                raise RuntimeError("Unexpected enabled flag")
+            service, variant = FLAGS[flag] if flag else (None, None)
+            if flag:
+                entry = ui.request("read")["flags"][flag]
+                if entry["state"] != "ENABLED" or variant not in entry["variants"]:
+                    raise RuntimeError(f"Unavailable flag {flag}")
+                ui.set(flag, variant)
+            start = now()
+            time.sleep(args.fault_minutes * 60)
+            end = now()
+            ui.reset()
+            append(
+                args.output,
+                dict(
+                    campaign=campaign_id,
+                    seed=args.seed,
+                    index=i,
+                    flag=flag,
+                    variant=variant,
+                    service=service,
+                    quiet_start=quiet,
+                    start=start,
+                    end=end,
+                    wait_seconds=round(waited, 3),
+                ),
+            )
+    finally:
+        ui.reset()
 
 
 def main():
@@ -135,6 +249,8 @@ def main():
     )
     parser.add_argument("--quiet-seconds", type=int, default=120)
     parser.add_argument("--gap-seconds", type=int, default=300)
+    parser.add_argument("--max-wait-seconds", type=int, default=600)
+    parser.add_argument("--opsguard-url", default="http://127.0.0.1:58000")
     parser.add_argument("--url", default="http://127.0.0.1:8080")
     parser.add_argument("--flags", nargs="+", choices=FLAGS, default=list(FLAGS))
     args = parser.parse_args()
@@ -144,6 +260,7 @@ def main():
         args.runs < 1
         or not math.isfinite(args.fault_minutes)
         or args.fault_minutes <= 0
+        or args.max_wait_seconds < 0
         or args.gap_seconds < 0
         or args.quiet_seconds < 0
     ):

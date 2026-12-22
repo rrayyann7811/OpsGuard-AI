@@ -26,7 +26,10 @@ Every 30 seconds the backend evaluates each objective. Burn is observed
 bad fraction divided by allowed bad fraction. Configure
 `SLO_WINDOWS=[3600,300,21600,1800]` in seconds. Both rates in the first
 pair must exceed 14.4 or both in the second must exceed 6. Each window
-requires `SLO_MIN_REQUESTS` (default 100). Partial history qualifies once
+requires the service minimum or `SLO_MIN_REQUESTS` (default 100).
+Set a positive integer with `--min-requests`, the editor or the PUT field
+`min_requests`. Omitting it preserves the override. Send null to restore
+the global minimum. Partial history qualifies once
 traffic suffices. An episode stays firing while either eligible pair exceeds
 80% of its opening threshold. When neither does, including when traffic
 ages out, a recovery timer starts. The episode resolves after
@@ -61,6 +64,12 @@ Existing outage history is retained. The first available incident prediction
 at assignment supplies the probable origin. Without one, prefer the first
 affected dependency, then the earliest member. An outage closes when
 all members resolve.
+
+Viewers can poll `GET /api/slos/status` for `open_alerts` and `open_outages`
+counts. The application and Compose default to `SLO_OUTAGE_ALERTS_ONLY=false`.
+Only the [isolated trial](../deploy/otel-demo/README.md) opts in. With this
+switch enabled, resolving all linked alerts closes the outage even when
+a linked incident remains open. The incident itself stays open.
 
 Each open, update or resolve appends a snapshot in `notifications_outbox`
 in the same transaction. Columns include sequential id, UTC created, kind

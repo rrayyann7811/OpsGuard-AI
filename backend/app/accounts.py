@@ -36,6 +36,7 @@ POST auth/logout
 GET health
 GET ops-health
 GET slos
+GET slos/status
 GET outages
 GET incidents
 GET incidents/summary

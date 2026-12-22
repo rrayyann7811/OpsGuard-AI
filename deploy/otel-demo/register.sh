@@ -5,7 +5,6 @@ cli() { .venv/bin/python -m app.services_cli "$@"; }
 while read -r service deps; do
   # The dependency list is space-delimited input from the static manifest below.
   cli set "$service" --depends-on $deps
-  cli slo set "$service" --availability 99.9 --latency-ms 500 --latency-target 99
 done <<'SERVICES'
 frontend-proxy frontend flagd-ui image-provider
 frontend-web frontend-proxy
