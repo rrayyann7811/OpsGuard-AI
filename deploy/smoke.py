@@ -32,7 +32,7 @@ from http.cookiejar import CookieJar
 from urllib.request import build_opener, HTTPCookieProcessor
 from urllib.error import HTTPError
 
-origin = "https://localhost"
+origin = os.getenv("SMOKE_ORIGIN", "https://localhost")
 browser = build_opener(HTTPCookieProcessor(CookieJar()))
 url = origin + "/api/incidents/" + uid
 try:

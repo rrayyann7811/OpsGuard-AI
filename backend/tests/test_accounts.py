@@ -241,7 +241,7 @@ def test_all_routes_have_explicit_policy():
             "integrations/sentry",
             "integrations/github",
         ]
-    } | {("POST", "/v1/logs")}
+    } | {("POST", "/v1/logs"), ("POST", "/v1/metrics")}
 
 
 @pytest.mark.parametrize("role", [None, *accounts.ROLES])

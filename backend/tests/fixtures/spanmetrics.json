@@ -1,0 +1,223 @@
+{
+  "resourceMetrics": [
+    {
+      "resource": {
+        "attributes": [
+          {
+            "key": "service.name",
+            "value": {
+              "stringValue": "payment"
+            }
+          }
+        ]
+      },
+      "scopeMetrics": [
+        {
+          "scope": {
+            "name": "spanmetricsconnector"
+          },
+          "metrics": [
+            {
+              "name": "traces.span.metrics.calls",
+              "sum": {
+                "dataPoints": [
+                  {
+                    "startTimeUnixNano": "1797951496249675000",
+                    "timeUnixNano": "1797951500935124000",
+                    "asInt": "2",
+                    "attributes": [
+                      {
+                        "key": "service.name",
+                        "value": {
+                          "stringValue": "payment"
+                        }
+                      },
+                      {
+                        "key": "span.kind",
+                        "value": {
+                          "stringValue": "SPAN_KIND_SERVER"
+                        }
+                      },
+                      {
+                        "key": "status.code",
+                        "value": {
+                          "stringValue": "STATUS_CODE_OK"
+                        }
+                      },
+                      {
+                        "key": "collector.instance.id",
+                        "value": {
+                          "stringValue": "dc82250e-ecc7-43cf-a3f1-34edc5635be1"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "startTimeUnixNano": "1797951496249675000",
+                    "timeUnixNano": "1797951500935124000",
+                    "asInt": "1",
+                    "attributes": [
+                      {
+                        "key": "service.name",
+                        "value": {
+                          "stringValue": "payment"
+                        }
+                      },
+                      {
+                        "key": "span.kind",
+                        "value": {
+                          "stringValue": "SPAN_KIND_SERVER"
+                        }
+                      },
+                      {
+                        "key": "status.code",
+                        "value": {
+                          "stringValue": "STATUS_CODE_ERROR"
+                        }
+                      },
+                      {
+                        "key": "collector.instance.id",
+                        "value": {
+                          "stringValue": "dc82250e-ecc7-43cf-a3f1-34edc5635be1"
+                        }
+                      }
+                    ]
+                  }
+                ],
+                "aggregationTemporality": "AGGREGATION_TEMPORALITY_DELTA",
+                "isMonotonic": true
+              }
+            },
+            {
+              "name": "traces.span.metrics.duration",
+              "unit": "ms",
+              "histogram": {
+                "dataPoints": [
+                  {
+                    "startTimeUnixNano": "1797951496249675000",
+                    "timeUnixNano": "1797951500935124000",
+                    "count": "1",
+                    "sum": 350.0,
+                    "bucketCounts": [
+                      "0",
+                      "0",
+                      "0",
+                      "0",
+                      "0",
+                      "0",
+                      "1",
+                      "0",
+                      "0",
+                      "0",
+                      "0",
+                      "0"
+                    ],
+                    "explicitBounds": [
+                      5.0,
+                      10.0,
+                      25.0,
+                      50.0,
+                      100.0,
+                      250.0,
+                      500.0,
+                      1000.0,
+                      2000.0,
+                      5000.0,
+                      10000.0
+                    ],
+                    "attributes": [
+                      {
+                        "key": "service.name",
+                        "value": {
+                          "stringValue": "payment"
+                        }
+                      },
+                      {
+                        "key": "span.kind",
+                        "value": {
+                          "stringValue": "SPAN_KIND_SERVER"
+                        }
+                      },
+                      {
+                        "key": "status.code",
+                        "value": {
+                          "stringValue": "STATUS_CODE_ERROR"
+                        }
+                      },
+                      {
+                        "key": "collector.instance.id",
+                        "value": {
+                          "stringValue": "dc82250e-ecc7-43cf-a3f1-34edc5635be1"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "startTimeUnixNano": "1797951496249675000",
+                    "timeUnixNano": "1797951500935124000",
+                    "count": "2",
+                    "sum": 60.0,
+                    "bucketCounts": [
+                      "0",
+                      "0",
+                      "1",
+                      "1",
+                      "0",
+                      "0",
+                      "0",
+                      "0",
+                      "0",
+                      "0",
+                      "0",
+                      "0"
+                    ],
+                    "explicitBounds": [
+                      5.0,
+                      10.0,
+                      25.0,
+                      50.0,
+                      100.0,
+                      250.0,
+                      500.0,
+                      1000.0,
+                      2000.0,
+                      5000.0,
+                      10000.0
+                    ],
+                    "attributes": [
+                      {
+                        "key": "service.name",
+                        "value": {
+                          "stringValue": "payment"
+                        }
+                      },
+                      {
+                        "key": "span.kind",
+                        "value": {
+                          "stringValue": "SPAN_KIND_SERVER"
+                        }
+                      },
+                      {
+                        "key": "status.code",
+                        "value": {
+                          "stringValue": "STATUS_CODE_OK"
+                        }
+                      },
+                      {
+                        "key": "collector.instance.id",
+                        "value": {
+                          "stringValue": "dc82250e-ecc7-43cf-a3f1-34edc5635be1"
+                        }
+                      }
+                    ]
+                  }
+                ],
+                "aggregationTemporality": "AGGREGATION_TEMPORALITY_DELTA"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

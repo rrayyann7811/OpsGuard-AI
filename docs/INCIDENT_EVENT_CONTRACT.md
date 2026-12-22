@@ -264,6 +264,8 @@ together, restore them together and only load trusted snapshots.
 
 ## Request metrics
 
+The [OTLP metrics adapter](INTEGRATIONS.md#otlp-span-metrics) writes the same windows from spanmetrics delta exports.
+
 Local services with INCIDENT_INGESTION_URL and INCIDENT_WEBHOOK_TOKEN
 send completed windows to POST /api/metrics on the ingestion origin.
 Use application/json and the incident webhook bearer token. Hosted

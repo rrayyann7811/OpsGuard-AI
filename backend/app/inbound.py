@@ -273,14 +273,13 @@ def uncompress(body):
     except (OSError, EOFError, zlib.error):
         raise HTTPException(400, "Invalid gzip stream") from None
     if len(data) > MAX_LOG_BYTES:
-        raise HTTPException(413, "Decompressed logs exceed 8 MiB")
+        raise HTTPException(413, "Decompressed payload exceeds 8 MiB")
     if not body:
         raise HTTPException(400, "Invalid gzip stream")
     return data
 
 
-@router.post("/v1/logs")
-async def otlp(request: Request):
+async def otlp_body(request: Request):
     bearer(request)
     media = request.headers.get("content-type", "").split(";")[0].lower()
     if media not in ("application/json", "application/x-protobuf"):
@@ -292,6 +291,12 @@ async def otlp(request: Request):
     body = await request.body()
     if encoding == "gzip":
         body = await asyncio.to_thread(uncompress, body)
+    return body, binary, media
+
+
+@router.post("/v1/logs")
+async def otlp(request: Request):
+    body, binary, media = await otlp_body(request)
     result = await accept(request, logs(body, binary), partial=True)
     reply = ExportLogsServiceResponse()
     if result["skipped"]:
@@ -302,3 +307,24 @@ async def otlp(request: Request):
     return Response(
         reply.SerializeToString() if binary else MessageToJson(reply), media_type=media
     )
+
+
+@router.post("/v1/metrics")
+async def otlp_metrics(request: Request):
+    from app.spanmetrics import convert, persist
+    from opentelemetry.proto.collector.metrics.v1.metrics_service_pb2 import (
+        ExportMetricsServiceResponse,
+    )
+
+    body, binary, media = await otlp_body(request)
+    try:
+        windows, skipped = await asyncio.to_thread(convert, body, binary)
+    except (ValueError, DecodeError, ParseError, TypeError, RecursionError, OverflowError):
+        raise HTTPException(400, "Invalid OTLP metrics") from None
+    allowed = await allowed_services(request, [window for window, _ in windows])
+    skipped += await asyncio.to_thread(persist, request.app.state.factory, windows, allowed)
+    reply = ExportMetricsServiceResponse()
+    if skipped:
+        reply.partial_success.rejected_data_points = skipped
+        reply.partial_success.error_message = "Unregistered, unsupported or incomplete span metrics"
+    return Response(reply.SerializeToString() if binary else MessageToJson(reply), media_type=media)

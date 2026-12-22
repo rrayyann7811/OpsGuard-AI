@@ -141,7 +141,7 @@ Use the full backend with the migrations through revision 0009. The hosted
 read-only application and public demo do not deliver or receive alerts.
 Use HTTPS at the edge. Restrict inbound routes to the intended senders.
 Keep the administration dashboard private. The Compose proxy forwards
-both `/api/*` and `/v1/logs` to the backend.
+`/api/*`, `/v1/logs` and `/v1/metrics` to the backend.
 
 ### Configure the worker
 
@@ -311,7 +311,7 @@ Also restrict egress at the network layer.
 ### Inbound adapters
 
 Register services first unless automatic registration is explicitly
-enabled (the default). All three POST routes accept at most 1 MiB per request and
+enabled (the default). The three event adapters accept at most 1 MiB per request and
 1,000 mapped events. They use the existing v2 redaction and ingest queue.
 A full queue returns 429. Wait for a successful response before considering
 the batch committed. Only OTLP supports gzip. Bearer credentials belong
@@ -383,3 +383,38 @@ registration is off, valid records are retained and unknown services
 produce HTTP 200 with OTLP `partial_success.rejected_log_records` and
 `error_message` (JSON `partialSuccess.rejectedLogRecords` and
 `errorMessage`). Check the warning and register missing services.
+
+### OTLP span metrics
+
+Send OTLP/HTTP POSTs to `/v1/metrics` on the full API with
+`Authorization: Bearer <INCIDENT_WEBHOOK_TOKEN>`. Use the same JSON or
+protobuf media types and optional gzip as logs. The wire limit is 1 MiB,
+the gzip expansion limit is 8 MiB and the request limit is 1,000 data
+points. HTTP 200 can contain partialSuccess.rejectedDataPoints (protobuf
+partial_success.rejected_data_points). Check this count for unsupported
+metrics, invalid windows and unregistered names when auto-registration is off.
+The response uses the request's media type. Malformed payloads return 400,
+unsupported encodings 415 and oversized requests 413.
+
+Use the [Collector configuration](../deploy/otel-demo/otelcol-config-extras.yml)
+with a ten-second flush and delta temporality. Send the whole flush in
+one request from a single aggregating Collector. Keep the calls sum and
+explicit duration histogram together. Cumulative counters, exponential
+histograms and split exports are unsupported. Point-level service.name
+overrides the resource name. Use registered lower-case OpsGuard service names.
+Server and consumer spans count as requests. Missing span.kind is treated
+as server. Client and internal spans are ignored to avoid counting a call twice.
+STATUS_CODE_ERROR contributes to count_5xx for availability calculations.
+This is a span error proxy. No HTTP status is inferred from span messages.
+
+OpsGuard groups points by service and flush end rounded down to a ten-second
+UTC boundary. The preceding ten seconds form the stored window. It sums
+counts across dimensions, converts duration boundaries to milliseconds and
+merges equal bucket layouts. Each quantile uses the first bucket reaching
+the requested rank, capped at the last finite boundary for overflow.
+Mismatched call and histogram totals reject the window. No traffic is
+invented for absent services. A retry preserves the first stored window,
+as for [native request metrics](INCIDENT_EVENT_CONTRACT.md#request-metrics).
+Configure service objectives for burn alerts and dependencies for outage
+correlation. The [Astronomy Shop guide](../deploy/otel-demo/README.md)
+includes a registration script and an isolated trial.

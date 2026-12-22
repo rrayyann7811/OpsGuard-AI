@@ -29,6 +29,7 @@ POST changes
 POST integrations/alertmanager
 POST integrations/sentry
 POST /v1/logs
+POST /v1/metrics
 POST integrations/github""",
     "viewer": """GET auth/me
 POST auth/logout

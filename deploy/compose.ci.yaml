@@ -1,0 +1,6 @@
+# Let Docker reserve a free loopback port atomically on shared runners.
+services:
+  caddy:
+    ports: !override
+      - target: 443
+        host_ip: 127.0.0.1

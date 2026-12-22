@@ -1881,3 +1881,89 @@ checkoutservice_cpu/multi-source-data shares the injection time and logs
 of replicate 1 and is excluded. Rows without a timestamp cannot enter
 a ten-second window. Missing latency columns (including frontend-external
 in OB) use the loader's zero fallback for windows without finite values.
+
+## OpenTelemetry Demo trial
+
+### Ingestion regression check
+
+On the same local Loghub checkout, `benchmarks/feasibility/ingest_eval.py --skip-load`
+replayed the existing incident endpoint against b92d90d and the OTLP adapter branch.
+Both accepted 3,573/3,573 events, produced 118 groups, matched the offline
+partition and scored 0.993 grouping accuracy. Throughput was 1,499.2 then
+1,246.4 events/s and p95 was 4.44 then 6.63 ms. These are single sequential
+runs on a shared machine. They do not measure the new metrics endpoint.
+
+### Astronomy Shop smoke protocol
+
+The [trial guide](../deploy/otel-demo/README.md) describes the full campaign.
+This smoke used real third-party software with **injected faults** and
+the demo's generated traffic. It does not measure production reliability.
+The upstream checkout was 0ebfeb51d756a858415e7dd60781b32c23e5ef74 with
+the minimal Compose services, HTTP load generator, browser traffic disabled
+and Collector Contrib 0.167.0. Images used the demo's latest service tags.
+The local trial used only OTLP receivers and the OpsGuard export pipelines,
+without the upstream host monitors or Kafka. The full overlay and extras
+configuration also passed the Linux Collector's validation command.
+
+Seed 44 scheduled one no-flag baseline, paymentFailure at 100% and cartFailure
+at 100%. Each interval lasted 60 seconds after 60 quiet seconds, with 30
+seconds between runs. The expected service is the flag target. The local
+SQLite database retained state throughout. The trial used a 99.9% availability
+target and a 99% latency target at 500 ms, with the normal minimum of 100
+requests and the default burn windows.
+
+A detection is a new SLO alert starting on any monitored service during
+the active interval [start, end). Delay is measured from flag activation
+to the first such opening, excluding misses. Incident events are reported
+separately by event timestamp. Either signal can reflect unrelated traffic.
+Outages are counted by stored start time and separately by overlap. An
+already open alert can persist across runs without another opening.
+
+RCA uses complete ten-second windows and events from quiet start through
+the active period. The simple detector supplies the observation boundary,
+which may precede activation. RCA is retrospective and independent of
+live SLO alerts. BARO scores each service on its own available timestamps
+so that a missing span from one service cannot discard an entire row
+for another. Services need samples on both sides of the boundary. The
+frozen ranker retains its original feature pipeline and v3 index.
+Abstentions count as misses.
+
+The seeded split shuffles faults and baselines separately, putting half
+the runs into history (rounded down). Only history faults augment the
+178 original training faults. The evaluator refits a clone of the service
+estimator using the same hyperparameters and feature vocabulary, simple
+detection and leave-one-out retrieval. It rebuilds the neighbour index
+from that training corpus and evaluates only the held-out faults. The
+original model and splits stay unchanged. Brackets are 95% Wilson intervals
+in percent. Paired tests use two-sided exact McNemar.
+
+### Smoke results
+
+| Signal | Fault intervals | Baseline |
+| --- | --- | --- |
+| Runs with a new SLO alert | 1/2, 50.0% [9.5, 90.5] | 1/1, 100.0% [20.7, 100.0] |
+| New SLO alerts | 1 | 3 |
+| Runs with incident events | 2/2, 100.0% [34.2, 100.0] | 0/1, 0.0% [0.0, 79.3] |
+| New outage starts | 0 | 0 |
+| Distinct outages overlapping the intervals | 1 | 1 |
+
+The cart availability alert opened after 58.66 seconds, the only detection
+and thus the median alert delay. The median first incident event delay
+was 2.96 seconds. Both payment requests in complete active windows recorded
+errors, but no new SLO alert opened during paymentFailure. The baseline
+alerts were frontend-proxy availability and latency and product-catalog
+latency. One outage with a stored start before baseline measurement
+overlapped all three intervals. It is counted once across the campaign.
+
+| Sample | Method | Top-1 with Wilson interval | Method-only / BARO-only | Exact p vs BARO |
+| --- | --- | --- | --- | --- |
+| Both faults | BARO | 1/2, 50.0% [9.5, 90.5] | — | — |
+| Both faults | Frozen ranker | 0/2, 0.0% [0.0, 65.8] | 0/1 | 1 |
+| Held-out cart | BARO | 1/1, 100.0% [20.7, 100.0] | — | — |
+| Held-out cart | Frozen ranker | 0/1, 0.0% [0.0, 79.3] | 0/1 | 1 |
+| Held-out cart | Ranker with payment history | 0/1, 0.0% [0.0, 79.3] | 0/1 | 1 |
+
+Seed 44 added the payment run to training and held out cart. No method
+abstained. Both rankers missed cart (0/0 discordant pairs, exact p = 1).
+One held-out fault cannot establish whether learning from history helps.
+Run the full campaign before drawing comparisons across fault types.
