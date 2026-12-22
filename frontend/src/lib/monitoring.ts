@@ -31,7 +31,7 @@ export type Incident = {
   })[];
   root_cause_prediction?: {
     label: 'predicted';
-    evidence: 'events_only';
+    evidence: 'events_only' | 'events_and_metrics';
     services: { service_name: string; confidence: number }[];
     category: string;
     confidence: number;

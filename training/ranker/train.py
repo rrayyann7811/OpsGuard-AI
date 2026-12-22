@@ -1,7 +1,6 @@
 """Train on v3 training faults. Select the service model on validation only."""
 
 from collections import Counter
-from datetime import datetime, timezone
 from functools import partial
 import json
 import joblib
@@ -11,8 +10,8 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 from training.anomaly import detector
-from training.anomaly.data import DATA, ROOT, MODELS, RCA, cases
-from app.config import get_settings
+from training.anomaly.data import DATA, ROOT, MODELS, cases
+from app.observations import observations, change_minutes, index, load
 from app.root_cause import service_rows, category_row
 
 PATH = MODELS / "root-cause.joblib"
@@ -24,51 +23,13 @@ def faults(part):
     ]
 
 
-def change_minutes(path, start):
-    changes = path / "changes.jsonl"
-    result = {}
-    if start is not None and changes.exists():
-        for line in changes.read_text().splitlines():
-            change = json.loads(line)
-            at = datetime.fromisoformat(change["timestamp"])
-            if at.tzinfo is None:
-                at = at.replace(tzinfo=timezone.utc)
-            age = (start - at.timestamp()) / 60
-            service = change["service"]
-            if 0 <= age <= get_settings().change_lookback_minutes:
-                result[service] = min(result.get(service, age), age)
-    return result
-
-
-def observations(events, metrics, start, neighbors, kinds, path=None):
-    series = RCA["series"](metrics, start) if start is not None else {}
-    ranking, scores = (
-        RCA["library"]("BARO", series, with_scores=True) if series else ([], {})
-    )
-    votes = Counter(l["root_cause_service"] for l in neighbors)
-    services = {r["service_name"] for r in metrics + events}
-    if path and (path / "candidates.json").exists():
-        services.update(json.loads((path / "candidates.json").read_text()))
-    rows = service_rows(
-        services,
-        events,
-        series,
-        ranking,
-        scores,
-        {s: n / len(neighbors) for s, n in votes.items()},
-        kinds,
-        change_minutes(path, start) if path else {},
-    )
-    return rows
-
-
 def prepare(train, validation, detect, kinds):
-    search, store = RCA["index"](train, detector=detect)
+    search, store = index(train, detector=detect)
     try:
         for part in (train, validation):
             result = []
             for i, (path, label) in enumerate(part):
-                events, metrics = RCA["load"](path)
+                events, metrics = load(path)
                 start = detect(events, metrics)
                 ids = search(
                     events,
@@ -124,7 +85,7 @@ def train(with_feedback=False):
     if with_feedback:
         corpus.extend(feedback_cases())
     counts = Counter(
-        e["error_type"] for path, _ in corpus for e in RCA["load"](path)[0]
+        e["error_type"] for path, _ in corpus for e in load(path)[0]
     )
     kinds = [k for k, _ in counts.most_common(12)]
     fitting, validation = prepare(corpus, faults("validation"), detect, kinds)

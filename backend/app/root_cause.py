@@ -1,9 +1,10 @@
-"""Shared candidate features and inference. Offline training supplies optional metrics."""
+"""Shared candidate features and inference. Live and offline inference share observation features."""
 
 from collections import Counter
 from statistics import mean
 from pathlib import Path
 from functools import lru_cache
+from threading import Lock
 
 # Longest path from entry after collapsing the order/payment cycle.
 # Sock Shop shipping publishes through RabbitMQ to queue-master.
@@ -104,51 +105,111 @@ def candidate_services(db, incident):
 
     if incident.service_name in DEMO_NAMES:
         return set(DEMO_NAMES)
-    services = set(db.scalars(select(Service.name).where(Service.name.not_in(DEMO_NAMES))))
+    services = set(
+        db.scalars(select(Service.name).where(Service.name.not_in(DEMO_NAMES)))
+    )
     services.add(incident.service_name)
     return services
 
 
-def incident_prediction(db, incident):
-    """Use only available incident events. No complete request telemetry in this API."""
+@lru_cache(maxsize=1)
+def neighbor_index():
+    from app.observations import index, training_corpus
+
+    train = list(training_corpus())
+    search, store = index(train)
+    return search, store, [label for _, label in train]
+
+
+_index_lock = Lock()
+
+
+def neighbors(events, metrics):
+    # Prevent concurrent first requests from loading multiple embedding models.
+    with _index_lock:
+        search, _, labels = neighbor_index()
+    return [labels[i] for i in search(events, metrics, neighbors=True)]
+
+
+def observation_start(incident):
     from datetime import timedelta
+
+    return incident.first_seen - timedelta(seconds=120)
+
+
+def incident_prediction(db, incident, *, event_only=False):
+    """Include pre-incident windows for label-free detection and the incident itself."""
+    from datetime import datetime, timedelta, timezone
     from sqlalchemy import select
     from app.models import IncidentEvent, Incident
     from app.correlation import recent
     from app.config import get_settings
+    from app.metrics import read
+    from app.observations import detect, observations
 
     bundle = load_bundle()
     services = candidate_services(db, incident)
+    first = observation_start(incident)
+    metrics = [] if event_only else list(read(db, services, first, incident.last_seen))
     query = (
         select(IncidentEvent, Incident.service_name)
         .join(Incident, Incident.id == IncidentEvent.incident_id)
         .where(
             Incident.service_name.in_(services),
-            IncidentEvent.timestamp > incident.last_seen - timedelta(seconds=120),
             IncidentEvent.timestamp <= incident.last_seen,
         )
-        .order_by(IncidentEvent.timestamp.desc(), IncidentEvent.id.desc())
-        .limit(2000)
     )
+    if metrics:
+        query = query.where(IncidentEvent.timestamp >= first).order_by(
+            IncidentEvent.timestamp, IncidentEvent.id
+        )
+    else:
+        # Preserve the existing bounded event-only fallback and change benchmark.
+        query = (
+            query.where(
+                IncidentEvent.timestamp > incident.last_seen - timedelta(seconds=120)
+            )
+            .order_by(IncidentEvent.timestamp.desc(), IncidentEvent.id.desc())
+            .limit(2000)
+        )
     events = [
         dict(
             service_name=s,
             error_type=e.error_type,
             http_status=e.http_status,
-            timestamp=e.timestamp,
+            timestamp=e.timestamp.isoformat(),
+            message=e.message,
             metadata=e.evidence,
         )
         for e, s in db.execute(query)
     ]
     if not events:
         return None
+    start = detect(events, metrics)
+    if metrics and start is None:
+        return None
+    at = (
+        datetime.fromtimestamp(start, timezone.utc).replace(tzinfo=None)
+        if start is not None
+        else incident.first_seen
+    )
     minutes = {}
     for change in db.scalars(
-        recent(services, incident.first_seen, get_settings().change_lookback_minutes)
+        recent(services, at, get_settings().change_lookback_minutes)
     ):
-        minutes.setdefault(
-            change.service,
-            (incident.first_seen - change.timestamp).total_seconds() / 60,
-        )
-    rows = service_rows(services, events, {}, [], {}, {}, bundle["kinds"], minutes)
-    return {"label": "predicted", "evidence": "events_only", **predict(bundle, rows)}
+        minutes.setdefault(change.service, (at - change.timestamp).total_seconds() / 60)
+    labels = neighbors(events, metrics) if metrics else []
+    rows = observations(
+        events,
+        metrics,
+        start,
+        labels,
+        bundle["kinds"],
+        candidates=services,
+        minutes=minutes,
+    )
+    return {
+        "label": "predicted",
+        "evidence": "events_and_metrics" if metrics else "events_only",
+        **predict(bundle, rows),
+    }

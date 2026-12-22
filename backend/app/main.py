@@ -8,6 +8,7 @@ from app.grouping import Grouping
 from app.changes import router as changes_router
 from app.incidents import router, write_batch
 from app.ingestion import IngestQueue
+from app import metrics as request_metrics
 from app.monitor import ServiceMonitor
 from app.redaction import redaction_key
 from app.security import BodyLimit
@@ -47,10 +48,14 @@ async def lifespan(app):
     app.state.investigations.start()
     app.state.factory = factory
     app.state.ingest = IngestQueue(settings, lambda batch: write_batch(factory, grouping, settings, batch))
+    stop = asyncio.Event()
+    retention = asyncio.create_task(request_metrics.retention(factory, settings.metrics_retention_days, stop))
     task = asyncio.create_task(app.state.monitor.run()) if settings.monitor_enabled else None
     try:
         yield
     finally:
+        stop.set()
+        await retention
         await app.state.ingest.close()
         await app.state.investigations.stop()
         try:
@@ -64,6 +69,7 @@ async def lifespan(app):
 
 app = FastAPI(title=settings.app_name, version="0.1.0", description="Persistent incident monitoring, historical retrieval and read-only investigation orchestration.", lifespan=lifespan)
 app.include_router(router)
+app.include_router(request_metrics.router)
 app.include_router(changes_router)
 app.include_router(knowledge_router)
 app.include_router(investigation_router)

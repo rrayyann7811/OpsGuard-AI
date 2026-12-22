@@ -8,7 +8,7 @@ One directory under `datasets/generated/<run_id>/` represents one independent st
 * `index.csv` uses the same fields with empty cells for nulls. Entries point to completed batch runs. UUIDs distinguish repeated seeds.
 * `events.jsonl` contains persisted incident_events rows with service_name and decoded metadata. Join incident_id to id in `incidents.jsonl`, the final incident snapshots from the isolated database. SQLite datetime strings are UTC. The normal publisher may combine repeats, so use metadata.count for occurrence totals. Baseline runs include ordinary client errors and transient deadline failures.
 * `monitor_checks.jsonl` contains OpsGuard monitor state per check attempted within the load window. Checks go directly to /health every second, bypassing the proxy. An isolated link can fail while health remains green.
-* `metrics.jsonl` groups completed business requests by service_name and UTC bucket start timestamp. Each bucket spans seconds (10 except a partial final bucket). requests includes downstream calls. request_rate is requests per second and error_rate is the fraction with HTTP status at least 400. p50_ms and p95_ms are nearest-rank response times in milliseconds. Idle buckets have zero rates and null latencies. Health, setup and control requests are excluded.
+* `metrics.jsonl` groups completed business requests by service_name and UTC bucket start timestamp. Each bucket spans seconds (10 except a partial final bucket). requests includes downstream calls. request_rate is requests per second and error_rate is the fraction with HTTP status at least 400. p50_ms and p95_ms are nearest-rank response times in milliseconds. New runs also report count_4xx and count_5xx. Idle buckets have zero rates and null latencies. Health, setup and control requests are excluded.
 
 ## Local record limit
 
@@ -185,10 +185,11 @@ Keep these local and out of version control. labels.json uses the shared
 schema with source feedback, scenario resolved_incident and placeholder
 seed 0. First seen and resolution bound the estimated fault interval
 (extended past the last event if needed). These are observational proxies.
-events.jsonl contains persisted candidate-service events between first
-and last seen inclusive. incidents.jsonl describes those incidents and
-candidates.json preserves candidates without events. Live ingestion
-currently stores no request metric series, so metrics.jsonl is empty.
+events.jsonl and metrics.jsonl contain persisted candidate-service events
+and request windows starting from 120 seconds before first seen through
+last seen inclusive. This includes the detector baseline. Missing or expired
+windows are omitted. incidents.jsonl describes those incidents and
+candidates.json preserves candidates without events.
 
 Run `backend/.venv/bin/python scripts/add-feedback-to-training.py` from
 the repository root to rebuild datasets/splits-feedback.json using the
@@ -197,3 +198,15 @@ test and test_b stay as in splits-v3.json. Overlapping IDs fail the build.
 With the ranker training prerequisites installed, use
 `backend/.venv/bin/python -m training.ranker.train --with-feedback` to
 opt in. Resolving an incident never retrains a model automatically.
+
+
+## Live request check
+
+Run `backend/.venv/bin/python datagen/check_metrics.py` to launch three
+40-second scenarios in temporary directories. After setup, the authenticated
+development control route synchronizes window starts across services.
+live_metrics.jsonl captures the database rows. metrics.jsonl is independently
+calculated from access logs. The check compares every expected window by
+service and UTC start, with absolute tolerance 0.000001. Only complete
+10-second windows are sent live. Partial final windows in other runs
+remain available in the log-derived export.

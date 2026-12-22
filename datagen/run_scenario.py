@@ -205,6 +205,8 @@ def metrics(tmp, start, duration):
                 ).isoformat(),
                 seconds=seconds,
                 requests=n,
+                count_4xx=sum(400 <= r["status_code"] < 500 for r in bucket),
+                count_5xx=sum(r["status_code"] >= 500 for r in bucket),
                 request_rate=n / seconds,
                 error_rate=errors / n if n else 0,
                 p50_ms=latencies[math.ceil(n * 0.5) - 1] if n else None,
@@ -241,6 +243,15 @@ def export(tmp, directory, label, start, duration):
         write(
             "changes", map(dict, db.execute("SELECT * FROM changes ORDER BY timestamp"))
         )
+        write(
+            "live_metrics",
+            (
+                dict(row)
+                for row in db.execute(
+                    "SELECT * FROM request_metrics ORDER BY timestamp, service_name"
+                )
+            ),
+        )
         events = db.execute(
             "SELECT e.*, i.service_name FROM incident_events e "
             "JOIN incidents i ON i.id=e.incident_id ORDER BY e.id"
@@ -276,7 +287,9 @@ def ranked_snapshot(tmp):
     try:
         with Session(engine) as db:
             incidents = db.scalars(select(Incident)).all()
-            predictions = {i.id: incident_prediction(db, i) for i in incidents}
+            predictions = {
+                i.id: incident_prediction(db, i, event_only=True) for i in incidents
+            }
             result = suspect_map(db, incidents, 60, predictions=predictions)
             (tmp / "correlations").write_text(json.dumps(result))
     finally:
@@ -366,7 +379,16 @@ async def run(scenario, duration, seed, output=OUTPUT, ranked=False):
                     json=dict(name=f"Buyer {i}", email=f"buyer{i}@example.test"),
                 )
                 users.append(response.raise_for_status().json()["data"]["id"])
-            start = time.time()
+            start_ms = int(time.time() * 1000) + 300
+            for key in SERVICES:
+                response = await client.post(
+                    urls[key] + "/simulate/window/metrics",
+                    headers={"Authorization": "Bearer " + token},
+                    json={"start": start_ms},
+                )
+                response.raise_for_status()
+            start = start_ms / 1000
+            await asyncio.sleep(max(0, start - time.time()))
             async with asyncio.TaskGroup() as tasks:
                 window = tasks.create_task(
                     inject(
@@ -395,6 +417,7 @@ async def run(scenario, duration, seed, output=OUTPUT, ranked=False):
                     )
                 tasks.create_task(workload(client, urls, users, token, duration, seed))
             begin, end = window.result()
+            await asyncio.sleep(max(0, start + duration - time.time()))
             for process in [*processes.values(), backend]:
                 await asyncio.to_thread(stop, process)
                 if process.returncode not in (0, -15):

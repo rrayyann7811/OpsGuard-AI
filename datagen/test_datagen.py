@@ -195,6 +195,7 @@ def test_metric_windows(tmp_path):
     windows = list(metrics(tmp_path, start, 12))
     assert len(windows) == 6
     assert windows[0]["p50_ms"] == 1 and windows[0]["p95_ms"] == 4
+    assert windows[0]["count_4xx"] == 0 and windows[0]["count_5xx"] == 1
     assert windows[0]["error_rate"] == 0.5 and windows[0]["request_rate"] == 0.2
     assert windows[1]["seconds"] == 2 and windows[1]["request_rate"] == 0.5
 

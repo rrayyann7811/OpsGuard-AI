@@ -1200,9 +1200,8 @@ reach 54/80 (67.5%) and the ranker reaches 55/80 (68.8%) versus BARO at
 16/80. Most of the gain appears to come from recognising recurring failure
 patterns in a system with training history. Batch-3000 and batch-5000
 come from the same generator. On Sock Shop the ranker does not beat BARO
-(10/18 versus 11/18). Event-only predictions, the mode the live API uses
-today, score 10/36 on the original test and 3/18 on Sock Shop, so
-ROOT_CAUSE_RANKER_ENABLED stays off until live metrics are available.
+(10/18 versus 11/18). Event-only predictions, the original live fallback, score 10/36 on the original test and 3/18 on Sock Shop, so
+ROOT_CAUSE_RANKER_ENABLED remains off by default. See the live parity check below.
 Isolation Forest is better for reducing alert noise, cutting early alerts
 from 18 to 4 and false alerts on clean test_b runs from 18/20 to 8/20.
 It misses 6/36 faults, so RCA keeps the simple detector for now.
@@ -1506,3 +1505,49 @@ search. The frozen corpus has 51 held-out queries.
 This checks for regression on the existing corpus. It does not estimate
 the benefit of accumulating real feedback. An in-memory Qdrant test
 checks that a resolved document is searchable and can be excluded by ID.
+
+### Live request metrics and ranker parity
+
+Using the [local ranker prerequisites](INCIDENT_EVENT_CONTRACT.md#optional-predicted-root-cause)
+and both frozen test sets, run
+
+```sh
+HF_HUB_OFFLINE=1 backend/.venv/bin/python scripts/check-live-parity.py
+RUN_RCA_PARITY=1 HF_HUB_OFFLINE=1 backend/.venv/bin/python -m pytest backend/tests/test_metrics.py -q
+backend/.venv/bin/python datagen/check_metrics.py
+```
+
+For each case, the script loads historical events and metrics into a
+fresh in-memory SQLite database and invokes the live incident predictor
+on the complete case interval. Direct fixture loading preserves the
+historical estimated rates and timestamps. The live request check below
+exercises the HTTP transport separately. Comparison includes the ordered
+top three, their probabilities, predicted category, category confidence
+and abstention. We also compared against predictions saved before
+moving the feature code. No retraining or threshold changes were made.
+
+| Frozen split | Exact matches including baselines | Abstentions | Top-1 on faults |
+|---|---:|---:|---:|
+| Original test | 40/40 | 1 fault | 21/36 (58.3%) |
+| test_b | 100/100 | 2 baselines | 55/80 (68.8%) |
+
+The first pass had one confidence discrepancy on test_b seed 5025.
+BARO scored user-service and order-service at 1.0 each. Alphabetical
+database order reversed the equal-score ranks relative to datagen.
+Using the original service order for feature columns fixed both
+probabilities. Final mismatches were zero. Parity covers equal evidence.
+An incident viewed mid-run can have less history or fewer completed
+windows than the complete replay.
+
+| Scenario | Seed | Requests | Matched service windows |
+|---|---:|---:|---:|
+| bad_config_deploy | 8000 | 1,238 | 12/12 |
+| slow_dependency | 8001 | 1,370 | 12/12 |
+| dependency_5xx | 8002 | 2,854 | 12/12 |
+
+The check compared backend rows against independent access-log counts,
+rates and nearest-rank p50 and p95 with absolute tolerance 0.000001.
+All 36 windows matched. On benchmarks/feasibility/ingest_eval.py
+with --skip-load, before and after both accepted 3,573/3,573 events
+with 99.3% grouping accuracy. Both redaction audits counted 0 IPs,
+666 username-like matches and 2 hostnames.
