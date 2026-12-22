@@ -14,6 +14,7 @@ class Service(Base):
     name: Mapped[str] = mapped_column(String(63), primary_key=True)
     display_name: Mapped[str] = mapped_column(String(128))
     base_url: Mapped[str | None] = mapped_column(String(2048))
+    depends_on: Mapped[list[str] | None] = mapped_column(JSON)
     source_root: Mapped[str | None] = mapped_column(String(512))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
 
@@ -58,3 +59,28 @@ class IncidentEvent(Base):
     http_status: Mapped[int | None] = mapped_column(Integer)
     duration_ms: Mapped[float | None] = mapped_column(Float)
     evidence: Mapped[dict] = mapped_column("metadata", JSON)
+
+
+class Change(Base):
+    __tablename__ = "changes"
+    __table_args__ = (Index("ix_changes_service_time", "service", "timestamp"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    service: Mapped[str] = mapped_column(String(63))
+    kind: Mapped[str] = mapped_column(String(16))
+    version: Mapped[str] = mapped_column(String(256))
+    commit_sha: Mapped[str | None] = mapped_column(String(64))
+    author: Mapped[str] = mapped_column(Text)
+    description: Mapped[str] = mapped_column(Text)
+    url: Mapped[str | None] = mapped_column(String(2048))
+    timestamp: Mapped[datetime] = mapped_column(DateTime, index=True)
+    source: Mapped[str] = mapped_column(String(64))
+    authored_at: Mapped[datetime | None] = mapped_column(DateTime)
+    github_identity: Mapped[str | None] = mapped_column(String(64), unique=True)
+    delivery_id: Mapped[str] = mapped_column(String(128), unique=True)
+
+
+def github_identity(service, kind, sha, version):
+    import hashlib
+    import json
+    identity = ("commit", sha.lower()) if sha else ("release", version)
+    return hashlib.sha256(json.dumps([service, kind, *identity]).encode()).hexdigest()

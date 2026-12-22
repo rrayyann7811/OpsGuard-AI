@@ -1984,3 +1984,33 @@ dialog::backdrop {
     max-width: 100%;
   }
 }
+
+.change-list {
+  margin: 1rem 1.6rem;
+  border-left: 1px solid var(--border);
+}
+.change-list li {
+  position: relative;
+  padding: 0 0 1.4rem 1.25rem;
+  overflow-wrap: anywhere;
+}
+.change-list li::before {
+  content: '';
+  position: absolute;
+  top: 0.45rem;
+  left: -5px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--teal);
+}
+.change-list time,
+.change-list small {
+  display: block;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+.change-list p {
+  margin: 0.35rem 0;
+  white-space: pre-wrap;
+}

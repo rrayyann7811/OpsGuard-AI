@@ -1,6 +1,7 @@
 """Train on v3 training faults. Select the service model on validation only."""
 
 from collections import Counter
+from datetime import datetime, timezone
 from functools import partial
 import json
 import joblib
@@ -11,6 +12,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 from training.anomaly import detector
 from training.anomaly.data import ROOT, MODELS, RCA, cases
+from app.config import get_settings
 from app.root_cause import service_rows, category_row
 
 PATH = MODELS / "root-cause.joblib"
@@ -22,7 +24,23 @@ def faults(part):
     ]
 
 
-def observations(events, metrics, start, neighbors, kinds):
+def change_minutes(path, start):
+    changes = path / "changes.jsonl"
+    result = {}
+    if start is not None and changes.exists():
+        for line in changes.read_text().splitlines():
+            change = json.loads(line)
+            at = datetime.fromisoformat(change["timestamp"])
+            if at.tzinfo is None:
+                at = at.replace(tzinfo=timezone.utc)
+            age = (start - at.timestamp()) / 60
+            service = change["service"]
+            if 0 <= age <= get_settings().change_lookback_minutes:
+                result[service] = min(result.get(service, age), age)
+    return result
+
+
+def observations(events, metrics, start, neighbors, kinds, path=None):
     series = RCA["series"](metrics, start) if start is not None else {}
     ranking, scores = (
         RCA["library"]("BARO", series, with_scores=True) if series else ([], {})
@@ -37,6 +55,7 @@ def observations(events, metrics, start, neighbors, kinds):
         scores,
         {s: n / len(neighbors) for s, n in votes.items()},
         kinds,
+        change_minutes(path, start) if path else {},
     )
     return rows
 
@@ -58,7 +77,7 @@ def prepare(train, validation, detect, kinds):
                 if part is train and i in ids:
                     raise ValueError("Self retrieval")
                 rows = observations(
-                    events, metrics, start, [train[j][1] for j in ids], kinds
+                    events, metrics, start, [train[j][1] for j in ids], kinds, path
                 )
                 result.append((rows, label, start is not None))
             yield result

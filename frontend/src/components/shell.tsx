@@ -5,6 +5,7 @@ import { usePathname } from 'next/navigation';
 import {
   BookOpen,
   Boxes,
+  GitCommitHorizontal,
   ChartNoAxesCombined,
   FlaskConical,
   LayoutDashboard,
@@ -22,6 +23,7 @@ import { WorkspaceFooter } from './preferences';
 const icons = [
   LayoutDashboard,
   Siren,
+  GitCommitHorizontal,
   Boxes,
   FlaskConical,
   BookOpen,

@@ -11,6 +11,7 @@ import Link from 'next/link';
 import { ArrowRight, Clock3, Workflow } from 'lucide-react';
 import { navigation } from '@/lib/demo';
 import { TrafficChart, SeverityChart, ServiceIncidentSummary } from './charts';
+import { ChangesPage } from './changes-page';
 import { IncidentTable } from './incident-table';
 import { ServiceCards } from './service-cards';
 import { Panel } from './ui';
@@ -93,6 +94,7 @@ export function Dashboard({ slug = '' }: { slug?: string }) {
       <PageTitle slug={slug} />
       {slug !== 'settings' && <MonitoringNotice />}
       {slug === '' && <Overview />}
+      {slug === 'changes' && <ChangesPage />}
       {slug === 'incidents' && (
         <>
           <Panel title="All incidents" description="Search and inspect persisted incident evidence">

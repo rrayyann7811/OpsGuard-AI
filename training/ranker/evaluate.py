@@ -48,7 +48,9 @@ def evaluate(bundle, train, majorities, detect, delay, base, fine, part):
             for method in ("fine", "fusion", "ranker", "event-only"):
                 predictions[method] = ([], None)
         else:
-            rows = observations(events, metrics, start, neighbors, bundle["kinds"])
+            rows = observations(
+                events, metrics, start, neighbors, bundle["kinds"], path
+            )
             predictions["ranker"] = top(bundle, rows)
             predictions["event-only"] = top(
                 bundle, service_rows(rows, events, {}, [], {}, {}, bundle["kinds"])

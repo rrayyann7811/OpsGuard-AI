@@ -5,6 +5,7 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from app.database import initialize_database, seed_services
 from app.grouping import Grouping
+from app.changes import router as changes_router
 from app.incidents import router, write_batch
 from app.ingestion import IngestQueue
 from app.monitor import ServiceMonitor
@@ -63,6 +64,7 @@ async def lifespan(app):
 
 app = FastAPI(title=settings.app_name, version="0.1.0", description="Persistent incident monitoring, historical retrieval and read-only investigation orchestration.", lifespan=lifespan)
 app.include_router(router)
+app.include_router(changes_router)
 app.include_router(knowledge_router)
 app.include_router(investigation_router)
 app.add_middleware(BodyLimit, batch_limit=settings.ingest_batch_max_bytes)

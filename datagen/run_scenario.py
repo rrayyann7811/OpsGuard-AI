@@ -95,6 +95,37 @@ async def workload(client, urls, users, token, duration, seed):
         await asyncio.sleep(duration)
 
 
+def harmless_deploy(seed, duration):
+    rng = random.Random(f"deploy:{seed}")
+    if rng.random() < 0.30:
+        return rng.random() * duration, rng.choice(SERVICES)
+
+
+async def deploy(client, backend, webhook, service, timestamp):
+    delivery = uuid.uuid4().hex
+    response = await client.post(
+        backend + "/api/changes",
+        headers={"Authorization": "Bearer " + webhook},
+        json=dict(
+            service=service,
+            kind="deploy",
+            version=delivery[:8],
+            timestamp=timestamp,
+            delivery_id=delivery,
+            source="datagen",
+        ),
+    )
+    response.raise_for_status()
+
+
+async def background_deploy(client, backend, webhook, seed, duration):
+    plan = harmless_deploy(seed, duration)
+    if plan:
+        offset, service = plan
+        await asyncio.sleep(offset)
+        await deploy(client, backend, webhook, service, now())
+
+
 async def inject(
     client,
     urls,
@@ -106,6 +137,7 @@ async def inject(
     store,
     processes,
     launch_service,
+    webhook,
 ):
     if scenario == "baseline":
         return None, None
@@ -135,6 +167,8 @@ async def inject(
         return response.raise_for_status().json()["timestamp"]
 
     start = await switch(scenario)
+    if scenario == "bad_config_deploy":
+        await deploy(client, urls["backend"], webhook, service, start)
     await asyncio.sleep(hold)
     if scenario == "memory_leak":
         process = processes[service]
@@ -196,7 +230,17 @@ def export(tmp, directory, label, start, duration):
 
     with closing(sqlite3.connect(tmp / "run.db")) as db:
         db.row_factory = sqlite3.Row
-        write("incidents", map(dict, db.execute("SELECT * FROM incidents")))
+        correlations = json.loads((tmp / "correlations").read_text())
+        write(
+            "incidents",
+            (
+                dict(row, suspect_changes=correlations[row["id"]])
+                for row in db.execute("SELECT * FROM incidents")
+            ),
+        )
+        write(
+            "changes", map(dict, db.execute("SELECT * FROM changes ORDER BY timestamp"))
+        )
         events = db.execute(
             "SELECT e.*, i.service_name FROM incident_events e "
             "JOIN incidents i ON i.id=e.incident_id ORDER BY e.id"
@@ -220,7 +264,26 @@ def export(tmp, directory, label, start, duration):
     (directory / "labels.json").write_text(encoded)
 
 
-async def run(scenario, duration, seed, output=OUTPUT):
+def ranked_snapshot(tmp):
+    """Use the frozen local model on the drained database, before cleanup."""
+    from sqlalchemy import create_engine, select
+    from sqlalchemy.orm import Session
+    from app.correlation import suspect_map
+    from app.models import Incident
+    from app.root_cause import incident_prediction
+
+    engine = create_engine("sqlite:///" + str(tmp / "run.db"))
+    try:
+        with Session(engine) as db:
+            incidents = db.scalars(select(Incident)).all()
+            predictions = {i.id: incident_prediction(db, i) for i in incidents}
+            result = suspect_map(db, incidents, 60, predictions=predictions)
+            (tmp / "correlations").write_text(json.dumps(result))
+    finally:
+        engine.dispose()
+
+
+async def run(scenario, duration, seed, output=OUTPUT, ranked=False):
     if not math.isfinite(duration) or duration < 3:
         raise ValueError("Duration must be at least three seconds")
     category, component = SCENARIOS[scenario]
@@ -317,8 +380,19 @@ async def run(scenario, duration, seed, output=OUTPUT):
                         store,
                         processes,
                         launch_service,
+                        env["INCIDENT_WEBHOOK_TOKEN"],
                     )
                 )
+                if scenario != "bad_config_deploy":
+                    tasks.create_task(
+                        background_deploy(
+                            client,
+                            urls["backend"],
+                            env["INCIDENT_WEBHOOK_TOKEN"],
+                            seed,
+                            duration,
+                        )
+                    )
                 tasks.create_task(workload(client, urls, users, token, duration, seed))
             begin, end = window.result()
             for process in [*processes.values(), backend]:
@@ -337,6 +411,8 @@ async def run(scenario, duration, seed, output=OUTPUT):
             seed=seed,
             notes="",
         )
+        if ranked:
+            await asyncio.to_thread(ranked_snapshot, tmp)
         export(tmp, output / run_id, label, start, duration)
         return label
 

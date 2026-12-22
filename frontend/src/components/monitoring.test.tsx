@@ -2,6 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ChangesPage } from './changes-page';
 import { IncidentDetails, IncidentTable } from './incident-table';
 import { MonitoringProvider, MonitoringNotice } from './monitoring-provider';
 import { SeverityChart, ServiceIncidentSummary } from './charts';
@@ -402,4 +403,59 @@ it('labels ranked root cause predictions and category confidence', async () => {
     'payment-service · 50% confidence',
     'user-service · 20% confidence',
   ]);
+});
+
+const change = {
+  id: 1,
+  service: 'order-service',
+  version: 'v15',
+  kind: 'deploy',
+  source: 'github',
+  author: 'ops',
+  description: 'New checkout',
+  timestamp: '2026-11-14T09:55:00Z',
+  url: 'https://example.org/releases/15',
+};
+it('links suspects and only suggests review for the top-ranked service', async () => {
+  const current = {
+    ...incident,
+    suspect_changes: [
+      { ...change, label: 'likely', score: 100 },
+      { ...change, id: 2, service: 'payment-service', label: 'likely', score: 80 },
+      { ...change, id: 3, label: 'possible', score: 50, prior_errors: 4 },
+    ],
+    root_cause_prediction: {
+      category: 'network',
+      confidence: 0.6,
+      services: [{ service_name: 'order-service', confidence: 0.9 }],
+    },
+  };
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) => ({
+      ok: true,
+      json: async () =>
+        url.endsWith('/incident-1') ? { incident: current } : { items: [], total: 0 },
+    })),
+  );
+  await act(async () => root.render(<IncidentDetails id="incident-1" />));
+  await flush();
+  const items = host.querySelectorAll('[aria-label="Suspect changes"] li');
+  expect(items[0].textContent).toContain('Started 5 minutes after');
+  expect(items[0].querySelector('a')?.href).toBe(change.url);
+  expect(items[0].textContent).toContain('Consider rolling back');
+  expect(items[1].textContent).not.toContain('Consider rolling back');
+  expect(items[2].textContent).toContain('Possible · 50/100');
+  expect(items[2].textContent).toContain('4 errors');
+  expect(items[2].textContent).not.toContain('Consider rolling back');
+});
+it('renders a timeline of recorded changes', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => ({ ok: true, json: async () => ({ items: [change], total: 1 }) })),
+  );
+  await act(async () => root.render(<ChangesPage />));
+  await flush();
+  expect(host.textContent).toContain('New checkout');
+  expect(host.querySelector('time')?.dateTime).toBe(change.timestamp);
 });

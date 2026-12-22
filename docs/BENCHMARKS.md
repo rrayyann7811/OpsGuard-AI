@@ -1404,3 +1404,71 @@ strict parsing on every case. **The ranker should choose the root cause
 and the LLM should explain it.** Explanation quality remains untested.
 Every training target had confidence 1.0, so the LLM's confidence field
 is meaningless as an estimate of correctness.
+
+## Change correlation
+
+The [seed 7000 check](DATAGEN.md#change-correlation-check) ranked the
+injected deploy first for 2/2 bad-config runs. All 3 harmless deploys
+also appeared as suspects (3/18 other runs). With one deploy at most per
+run and a lookback longer than the entire observation, this is a check
+of matching and ordering. It cannot measure how well the system chooses
+among competing deployments. No model was retrained.
+
+Ran the Loghub ingest_eval.py command above with load concurrency one
+before and after this change. Both runs accepted 3,573/3,573 realistic
+events and 32,000/32,000 load events. Grouping stayed at 99.3% accuracy
+with 118 groups. The redaction audit was unchanged at zero IP matches,
+666 username-like matches and two hostname matches. The change webhook's
+author and description redaction is tested separately.
+
+The first measurements were 1,617.0 versus 165.8 realistic events/s
+and 1,162.1 versus 92.4 load events/s. These runs were hours apart and
+the later load run overlapped local tests. The benchmark uses asynchronous
+incident ingest, which does not query changes on admission.
+
+A back-to-back repeat with --skip-load on main (a399cfc) and the new
+branch using the same Python environment accepted all 3,573 events in
+each run. Throughput was 288.3 and 366.5 events/s respectively, p95
+latency 27.40 and 16.74 ms, grouping accuracy 99.3% in both. The large
+timing variation prevents a reliable speed comparison.
+
+### Scored suspects on a balanced sample
+
+**10/10 real deploys were both likely and ranked first. All 10 harmless
+deploys were also labelled likely on at least one incident.** Applying the
+same first-incident criterion to both groups gave 10/10 real and 6/10
+harmless. These results do not support treating a likely label as proof
+that rolling back will help.
+
+[Reproduction commands](DATAGEN.md#balanced-change-check) use seed 7100,
+four parallel stacks and 60 seconds per run. Ten bad_config_deploy runs
+and ten other faults each contained one deploy. All control deploys
+preceded fault onset by 7.4–16.2 seconds. We used the frozen event-only
+ranker on the drained incident database, the default 60-minute lookback
+and the [scoring rule](INTEGRATIONS.md#suspect-scores) fixed before
+generation. The product's ranker remains disabled by default.
+
+| Check | Runs |
+|---|---|
+| Real deploy first and likely on the affected service's first new incident during the fault | 10/10 |
+| Harmless deploy first and likely under the same rule | 6/10 |
+| Harmless deploy likely on any incident, counting each run once | 10/10 |
+| Harmless deploy met both rollback-note conditions on any incident | 6/10 |
+
+The last two rows include background incidents. Two controls had no
+new incident on the affected service during the fault and stayed in the
+denominator. The two 6/10 rows use different criteria and include different
+runs. All changes fell inside the highest recency band. A same-service
+match within 15 minutes reaches 70 points even without a rank bonus.
+No control had three qualifying pre-change errors. There were only
+three candidate services and one deploy per stack, so the sample tests
+false alarms but cannot assess ordering among competing deploys. The
+multi-change API test covers ordering and the prior-error penalty.
+No rollback was executed.
+
+The Loghub ingest_eval.py replay with --skip-load before (3d7ed36) and
+after scoring accepted 3,573/3,573 in both runs. Grouping accuracy stayed
+at 99.3%. The redaction audit again counted zero IP, 666 username-like and
+two hostname matches. Throughput was 1,727.7 and 1,646.8 events/s and p95
+was 3.48 and 3.90 ms. These numbers cover asynchronous incident ingestion,
+not the cost of computing suspect scores on reads.
