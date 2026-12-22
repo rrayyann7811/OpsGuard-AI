@@ -274,8 +274,9 @@ def test_stop_persists_cancellation(investigation_api):
     assert entered.wait(5)
     client.portal.call(worker.stop)
     with factory() as db:
-        assert db.connection().exec_driver_sql("PRAGMA journal_mode").scalar() == "wal"
-        assert db.connection().exec_driver_sql("PRAGMA busy_timeout").scalar() == 5000
+        if db.get_bind().dialect.name == "sqlite":
+            assert db.connection().exec_driver_sql("PRAGMA journal_mode").scalar() == "wal"
+            assert db.connection().exec_driver_sql("PRAGMA busy_timeout").scalar() == 5000
         assert db.get(Investigation, job_id).status == "CANCELLED"
         assert len(list(db.scalars(select(InvestigationEvent).filter_by(
             investigation_id=job_id, status="CANCELLED")))) == 1

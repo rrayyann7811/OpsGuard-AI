@@ -63,7 +63,7 @@ class IncidentEvent(Base):
 
 class Change(Base):
     __tablename__ = "changes"
-    __table_args__ = (Index("ix_changes_service_time", "service", "timestamp"),)
+    __table_args__ = (Index("ix_changes_service_time", "service", "timestamp"), {"sqlite_autoincrement": True})
     id: Mapped[int] = mapped_column(primary_key=True)
     service: Mapped[str] = mapped_column(String(63))
     kind: Mapped[str] = mapped_column(String(16))

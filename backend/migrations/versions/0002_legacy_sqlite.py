@@ -69,3 +69,13 @@ def upgrade():
                 naming_convention={"fk": "fk_%(column_0_name)s"},
             ) as batch:
                 batch.drop_constraint(fk["name"] or "fk_change_id", type_="foreignkey")
+
+    # Feedback retains the ID even after the last change has expired.
+    ddl = conn.exec_driver_sql(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='changes'"
+    ).scalar_one()
+    if "AUTOINCREMENT" not in ddl.upper():
+        with op.batch_alter_table(
+            "changes", recreate="always", table_kwargs={"sqlite_autoincrement": True}
+        ):
+            pass

@@ -28,6 +28,7 @@ def upgrade():
             sa.PrimaryKeyConstraint("id"),
             sa.UniqueConstraint("delivery_id"),
             sa.UniqueConstraint("github_identity"),
+            sqlite_autoincrement=True,
         )
         op.create_index(
             "ix_changes_service_time", "changes", ["service", "timestamp"], unique=False

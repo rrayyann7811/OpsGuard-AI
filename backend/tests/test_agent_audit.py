@@ -76,7 +76,7 @@ def test_cancellation_and_source_audit_write_are_serialized(investigation_api):
         if getattr(local,'role',None)=='writer' and statement.startswith('UPDATE investigations'):
             paused.set()
             if not release.wait(4):raise AssertionError('Audit synchronization timeout')
-        if getattr(local,'role',None)!='writer' and statement=='BEGIN IMMEDIATE':cancel_attempt.set()
+        if getattr(local,'role',None)!='writer' and statement.startswith(('BEGIN IMMEDIATE', 'SELECT pg_advisory_xact_lock(')):cancel_attempt.set()
     def write():
         local.role='writer';worker.update(id,'INSPECTING_CODE','Synthetic audit write')
     def cancel():

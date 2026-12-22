@@ -74,3 +74,14 @@ def test_retention_preserves_feedback(case):
         assert db.get(Incident, uid).occurrence_count == 1
         feedback = db.get(InvestigationFeedback, uid)
         assert feedback.change_id == change["id"] == feedback.suspects[0]["id"]
+    replacement = client.post(
+        "/api/changes",
+        headers=HEADERS,
+        json=dict(
+            service="payment-service",
+            kind="deploy",
+            version="new",
+            timestamp=now().isoformat() + "Z",
+        ),
+    ).json()["change"]
+    assert replacement["id"] > change["id"]
