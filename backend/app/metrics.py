@@ -1,7 +1,5 @@
 """Immutable per-service request windows. UTC in storage, offset timestamps on the wire."""
 
-import asyncio
-import logging
 import math
 from datetime import datetime, timedelta, timezone
 from typing import Annotated, Literal
@@ -107,15 +105,3 @@ def cleanup(factory, days):
                 RequestMetric.timestamp < now() - timedelta(days=days)
             )
         )
-
-
-async def retention(factory, days, stop):
-    while not stop.is_set():
-        try:
-            await asyncio.to_thread(cleanup, factory, days)
-        except Exception:
-            logging.getLogger(__name__).exception("Metric cleanup failed")
-        try:
-            await asyncio.wait_for(stop.wait(), 3600)
-        except TimeoutError:
-            pass

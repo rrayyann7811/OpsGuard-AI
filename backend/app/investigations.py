@@ -5,7 +5,7 @@ from pydantic import BaseModel, ConfigDict, field_validator
 from sqlalchemy import select,func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
-from app.database import get_db
+from app.database import get_db, lock_write
 from app.incidents import find, authenticate, stamp
 from app.models import now
 from app.execution_backends import backend_name
@@ -85,6 +85,8 @@ async def acknowledge_stop(body:StopAcknowledgment,worker=Depends(manager),db:Se
         await worker.adapter.acknowledge_stop()
     except Exception:
         raise HTTPException(503,'Ollama must be reachable with no loaded models before reconciliation') from None
+    db.rollback()
+    lock_write(db)
     for row in db.scalars(select(Investigation)):
         if (row.execution_metadata or {}).get('backend') == 'local-ollama' and (row.execution_metadata or {}).get('local_stop_state') in ('possibly_running','unconfirmed'):
             row.execution_metadata={**row.execution_metadata,'local_stop_state':'operator_reconciled'}
@@ -102,9 +104,8 @@ async def create(incident_id:UUID,body:StartInput,worker=Depends(manager),db:Ses
     if local:
         await worker.adapter.probe()
     if not worker.adapter.status().get('available'): raise HTTPException(503,'Selected execution backend unavailable. No fallback or simulated analysis is substituted.')
-    if db.bind.dialect.name=='sqlite':
-        # End the lookup's read transaction before taking a reserved write lock.
-        db.rollback();db.connection().exec_driver_sql('BEGIN IMMEDIATE')
+    db.rollback()
+    lock_write(db)
     existing=db.scalar(select(Investigation).where(Investigation.incident_id==str(incident_id),Investigation.status.in_(ACTIVE)))
     if existing:
         existing_id = existing.id
@@ -163,7 +164,7 @@ def report(id:UUID,db:Session=Depends(get_db)):
 
 @router.post('/investigations/{id}/cancel',dependencies=[Depends(authorize)])
 def cancel(id:UUID,worker=Depends(manager),db:Session=Depends(get_db)):
-    if db.bind.dialect.name == 'sqlite': db.connection().exec_driver_sql('BEGIN IMMEDIATE')
+    lock_write(db)
     row=job(db,id)
     if row.status in TERMINAL:
         db.rollback()

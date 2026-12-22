@@ -1,0 +1,109 @@
+name: opsguard
+x-health: &health
+  interval: 5s
+  timeout: 4s
+  retries: 24
+  start_period: 10s
+x-demo: &demo
+  profiles: [demo]
+  build:
+    context: ..
+    dockerfile: deploy/demo.Dockerfile
+  depends_on:
+    backend:
+      condition: service_healthy
+  environment:
+    NODE_ENV: production
+    PORT: "3000"
+    HOST: 0.0.0.0
+    INCIDENT_INGESTION_URL: http://backend:8000/api/incidents/events
+    INCIDENT_WEBHOOK_TOKEN: ${INCIDENT_WEBHOOK_TOKEN:?Set INCIDENT_WEBHOOK_TOKEN}
+    USER_SERVICE_URL: http://user-service:3000
+    ORDER_SERVICE_URL: http://order-service:3000
+    PAYMENT_QUOTE_URL: http://payment-service:3000/quote
+  healthcheck:
+    <<: *health
+    test: [CMD, node, -e, "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(+!r.ok))"]
+  restart: unless-stopped
+
+services:
+  postgres:
+    image: postgres:17-bookworm
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_DB: opsguard
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+    volumes:
+      - postgres:/var/lib/postgresql/data
+      - ./init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      <<: *health
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, postgres, -d, opsguard]
+    restart: unless-stopped
+  qdrant:
+    image: qdrant/qdrant:v1.20.0
+    volumes:
+      - qdrant:/qdrant/storage
+    healthcheck:
+      <<: *health
+      test: [CMD, bash, -ec, "exec 3<>/dev/tcp/127.0.0.1/6333; printf 'GET /readyz HTTP/1.0\r\n\r\n' >&3; grep -q '200 OK' <&3"]
+    restart: unless-stopped
+  backend:
+    build:
+      context: ..
+      dockerfile: deploy/backend.Dockerfile
+    depends_on:
+      postgres:
+        condition: service_healthy
+      qdrant:
+        condition: service_healthy
+    environment:
+      ENVIRONMENT: production
+      DATABASE_URL: postgresql+psycopg://opsguard@postgres:5432/opsguard
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      REDACTION_SALT: ${REDACTION_SALT:?Set REDACTION_SALT}
+      INCIDENT_WEBHOOK_TOKEN: ${INCIDENT_WEBHOOK_TOKEN:?Set INCIDENT_WEBHOOK_TOKEN}
+      QDRANT_URL: http://qdrant:6333
+      GROUPING_MODE: template
+      WEB_CONCURRENCY: "1"
+      TEMPLATE_STATE_PATH: /state/templates
+      FEEDBACK_PATH: /state/feedback
+      EVENT_RETENTION_DAYS: ${EVENT_RETENTION_DAYS:-30}
+      CHANGE_RETENTION_DAYS: ${CHANGE_RETENTION_DAYS:-90}
+      METRICS_RETENTION_DAYS: ${METRICS_RETENTION_DAYS:-7}
+      USER_SERVICE_URL: http://user-service:3000
+      ORDER_SERVICE_URL: http://order-service:3000
+      PAYMENT_SERVICE_URL: http://payment-service:3000
+    volumes:
+      - backend:/state
+    ports: ["127.0.0.1:8000:8000"]
+    healthcheck:
+      <<: *health
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3)"]
+    stop_grace_period: 45s
+    restart: unless-stopped
+  frontend:
+    build:
+      context: ..
+      dockerfile: deploy/frontend.Dockerfile
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports: ["127.0.0.1:3000:3000"]
+    healthcheck:
+      <<: *health
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:3000/').then(r=>process.exit(+!r.ok))"]
+    restart: unless-stopped
+  user-service:
+    <<: *demo
+    command: [node, user-service/index.js]
+  payment-service:
+    <<: *demo
+    command: [node, payment-service/index.js]
+  order-service:
+    <<: *demo
+    command: [node, order-service/index.js]
+volumes:
+  postgres:
+  qdrant:
+  backend:

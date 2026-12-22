@@ -6,7 +6,7 @@ from pydantic import TypeAdapter, ValidationError
 from sqlalchemy import inspect, select
 
 from app.config import get_settings
-from app.database import SessionLocal, migrate_services
+from app.database import SessionLocal, initialize_database
 from app.models import Service
 from app.service_catalog import ServiceName
 from app.service_registry import ServiceUpdate, service_config
@@ -23,11 +23,11 @@ def main():
     update.add_argument("--depends-on", nargs="*")
     args = parser.parse_args()
 
+    initialize_database(SessionLocal.kw["bind"])
     with SessionLocal.begin() as db:
         if args.command == "list":
             result = []
             if inspect(db.connection()).has_table(Service.__tablename__):
-                migrate_services(db.connection())
                 result = [service_config(row) for row in db.scalars(select(Service).order_by(Service.name))]
         else:
             try:
@@ -36,8 +36,6 @@ def main():
                                            if getattr(args, key) is not None})
             except ValidationError:
                 parser.error("Provide a valid service name and --source-root, --base-url or --depends-on")
-            Service.__table__.create(db.connection(), checkfirst=True)
-            migrate_services(db.connection())
             service = db.get(Service, name) or Service(name=name, display_name=name)
             try:
                 changes.apply(service, get_settings().agent_project_root)

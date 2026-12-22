@@ -130,9 +130,9 @@ def test_partial_upsert_not_exposed_and_retry_recovers(store):
 
 
 @pytest.fixture
-def client(store):
+def client(store, isolated_database):
     store.index(DOCUMENTS)
-    engine = build_engine('sqlite:///:memory:')
+    engine = isolated_database
     Base.metadata.create_all(engine)
     factory = sessionmaker(bind=engine)
     from app.database import seed_services

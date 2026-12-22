@@ -9,6 +9,8 @@ from app.changes import router as changes_router
 from app.incidents import router, write_batch
 from app.ingestion import IngestQueue
 from app import metrics as request_metrics
+from app.writer import writer_owner
+from app.retention import cleanup_history, periodic
 from app.monitor import ServiceMonitor
 from app.redaction import redaction_key
 from app.security import BodyLimit
@@ -34,9 +36,18 @@ async def lifespan(app):
     redaction_key(settings)
     if settings.grouping_mode == "template" and engine.dialect.name != "sqlite" and not settings.template_state_path:
         raise RuntimeError("TEMPLATE_STATE_PATH is required for template grouping with a non-SQLite database")
+    with writer_owner(engine):
+        async with owned_lifespan(app):
+            yield
+
+
+@asynccontextmanager
+async def owned_lifespan(app):
     initialize_database(engine)
     factory = sessionmaker(bind=engine)
     seed_services(factory, settings)
+    cleanup_history(factory, settings)
+    request_metrics.cleanup(factory, settings.metrics_retention_days)
     database = engine.url.database
     directory = settings.template_state_path
     if not directory and engine.dialect.name == "sqlite" and database and database != ":memory:":
@@ -49,13 +60,14 @@ async def lifespan(app):
     app.state.factory = factory
     app.state.ingest = IngestQueue(settings, lambda batch: write_batch(factory, grouping, settings, batch))
     stop = asyncio.Event()
-    retention = asyncio.create_task(request_metrics.retention(factory, settings.metrics_retention_days, stop))
+    history = asyncio.create_task(periodic(stop, 86400, cleanup_history, factory, settings))
+    retention = asyncio.create_task(periodic(stop, 3600, request_metrics.cleanup, factory, settings.metrics_retention_days))
     task = asyncio.create_task(app.state.monitor.run()) if settings.monitor_enabled else None
     try:
         yield
     finally:
         stop.set()
-        await retention
+        await asyncio.gather(retention, history)
         await app.state.ingest.close()
         await app.state.investigations.stop()
         try:

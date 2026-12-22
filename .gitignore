@@ -87,3 +87,4 @@ Thumbs.db
 /training/llm/results.json
 /datasets/feedback/
 /datasets/splits-feedback.json
+*.db.writer.lock

@@ -28,7 +28,7 @@ class Investigation(Base):
 
 
 Index('uq_active_investigation_per_incident', Investigation.incident_id, unique=True,
-      sqlite_where=Investigation.status.in_(ACTIVE))
+      sqlite_where=Investigation.status.in_(ACTIVE), postgresql_where=Investigation.status.in_(ACTIVE))
 
 
 class InvestigationEvent(Base):

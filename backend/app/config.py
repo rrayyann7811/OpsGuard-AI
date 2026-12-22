@@ -22,6 +22,8 @@ class Settings(BaseSettings):
     incident_webhook_token: str = ""
     incident_management_token: str = ""
     enable_incident_management: bool = False
+    event_retention_days: int = Field(default=30, ge=1, le=36500)
+    change_retention_days: int = Field(default=90, ge=1, le=36500)
     metrics_retention_days: int = Field(default=7, ge=1, le=3650)
     ingest_queue_size: int = Field(10000, ge=1)
     ingest_batch_max_bytes: int = Field(2 * 1024 * 1024, ge=1)

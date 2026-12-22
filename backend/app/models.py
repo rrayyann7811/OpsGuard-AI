@@ -63,7 +63,7 @@ class IncidentEvent(Base):
 
 class Change(Base):
     __tablename__ = "changes"
-    __table_args__ = (Index("ix_changes_service_time", "service", "timestamp"),)
+    __table_args__ = (Index("ix_changes_service_time", "service", "timestamp"), {"sqlite_autoincrement": True})
     id: Mapped[int] = mapped_column(primary_key=True)
     service: Mapped[str] = mapped_column(String(63))
     kind: Mapped[str] = mapped_column(String(16))
@@ -95,7 +95,7 @@ class InvestigationFeedback(Base):
     resolution: Mapped[str] = mapped_column(Text)
     prediction_rating: Mapped[str | None] = mapped_column(String(12))
     change_cause: Mapped[str] = mapped_column(String(4))
-    change_id: Mapped[int | None] = mapped_column(ForeignKey("changes.id"))
+    change_id: Mapped[int | None] = mapped_column(Integer)  # Historical ID survives retention.
     notes: Mapped[str] = mapped_column(Text)
     action_items: Mapped[list] = mapped_column(JSON)
     prediction: Mapped[dict | None] = mapped_column(JSON)

@@ -1551,3 +1551,32 @@ All 36 windows matched. On benchmarks/feasibility/ingest_eval.py
 with --skip-load, before and after both accepted 3,573/3,573 events
 with 99.3% grouping accuracy. Both redaction audits counted 0 IPs,
 666 username-like matches and 2 hostnames.
+
+## Full stack database comparison
+
+[Actions run 50966631649](https://github.com/rrayyann7811/OpsGuard-AI/actions/runs/50966631649)
+tested fead4f3 with Loghub dd61d0952749ee7963bde24220d1be5ede023033.
+The before column uses the earlier queued SQLite results above. The two
+new jobs ran on separate GitHub runners, so timings indicate single-run
+performance and include host variation.
+
+| Measurement | SQLite before | SQLite after | Postgres 17 after |
+| --- | ---: | ---: | ---: |
+| Quick accepted | 3,573/3,573 | 3,573/3,573 | 3,573/3,573 |
+| Incidents / labels | 118 / 123 | 118 / 123 | 118 / 123 |
+| Exact grouping accuracy | 99.30% | 99.30% | 99.30% |
+| Quick events/s | — | 1,111.0 | 812.3 |
+| Quick p99 ms | — | 9.76 | 10.75 |
+| 300/s stored occurrences | 6,000 | 6,000 | 6,000 |
+| 300/s aggregated rows | 659 | 657 | 653 |
+| 300/s HTTP 202 p99 ms | 47.79 | 157.97 | 165.10 |
+| 1,000/s stored occurrences | 20,000 | 20,000 | 20,000 |
+| 1,000/s aggregated rows | 1,665 | 1,670 | 1,667 |
+| 1,000/s HTTP 202 p99 ms | 41.54 | 28.59 | 31.34 |
+
+All 20-second storms stored 100% of offered occurrences with zero
+publisher or writer drops. HTTP 202 measures admission. The harness
+waits for queue drain before checking persisted occurrence counts.
+Use the quick and storm commands above with BENCHMARK_POSTGRES_URL set
+to a disposable postgresql+psycopg database with schema creation rights.
+Each replay creates and drops its own schema. Unset it for SQLite.

@@ -19,13 +19,21 @@ if (hosted) {
     throw new Error('Hosted mode requires a public HTTPS API origin without credentials or paths');
   }
 }
+const compose = process.env.OPSGUARD_COMPOSE === 'true';
 const nextConfig = {
+  ...(compose && {
+    output: 'standalone',
+    async rewrites() {
+      return [{ source: '/api/:path*', destination: 'http://backend:8000/api/:path*' }];
+    },
+  }),
   env: {
-    NEXT_PUBLIC_API_URL: demo
-      ? ''
-      : hosted
-        ? process.env.NEXT_PUBLIC_API_URL
-        : process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8000',
+    NEXT_PUBLIC_API_URL:
+      demo || compose
+        ? ''
+        : hosted
+          ? process.env.NEXT_PUBLIC_API_URL
+          : process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8000',
   },
 };
 
