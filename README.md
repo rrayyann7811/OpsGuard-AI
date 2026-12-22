@@ -18,6 +18,7 @@ The public dashboard uses a stateless, read-only API. Empty counts say nothing a
 | [Root-cause ranker](docs/INCIDENT_EVENT_CONTRACT.md#optional-predicted-root-cause) and [fine-tuned Llama](training/llm/README.md) | Inspect ranked services on incident detail. Evaluate the 3B model separately on evidence and explanations. |
 | [Change correlation](docs/INTEGRATIONS.md) | Inspect recent changes on the affected service and its direct dependencies. |
 | [Feedback and postmortems](docs/FEEDBACK.md) | Confirm the cause at resolution and download the incident report. |
+| [OTLP logs and span metrics](docs/INTEGRATIONS.md#otlp-span-metrics) | Connect a Collector and run the [Astronomy Shop fault campaign](deploy/otel-demo/README.md). |
 | [Live metrics](docs/INCIDENT_EVENT_CONTRACT.md#request-metrics) | Check request counts, errors and latency by service and time window. |
 | [SLO burn rates and outages](docs/SLOS.md) | Set objectives, inspect error budgets and follow correlated alerts to the outage timeline. |
 | [Notifications and inbound integrations](docs/INTEGRATIONS.md#notifications-and-inbound-alerts) | Configure Slack, Teams or PagerDuty and check delivery attempts. Test inbound events with the adapter's credentials. |
@@ -32,6 +33,9 @@ The public dashboard uses a stateless, read-only API. Empty counts say nothing a
 | Public benchmark | [RCAEval Sock Shop](docs/BENCHMARKS.md#frozen-rcaeval-transfer), held-out cases, top-1 | Ranker 10/18 vs BARO 11/18 |
 | Public benchmark | [RCAEval Online Boutique](docs/BENCHMARKS.md#frozen-rcaeval-transfer), unseen system, top-1 | Ranker 46/90 vs BARO 46/90 |
 | Public benchmark | [RCAEval Train Ticket](docs/BENCHMARKS.md#frozen-rcaeval-transfer), unseen system, top-1 | Ranker 16/90 vs BARO 12/90 |
+| Third-party demo, injected faults | [Astronomy Shop smoke](docs/BENCHMARKS.md#opentelemetry-demo-trial), new SLO alerts | 1/2 faults, 3 alerts in 1 baseline |
+| Third-party demo, injected faults | [Astronomy Shop smoke](docs/BENCHMARKS.md#opentelemetry-demo-trial), top-1 | Frozen ranker 0/2 vs BARO 1/2 |
+| Third-party demo, injected faults | [Astronomy Shop held-out cart fault](docs/BENCHMARKS.md#opentelemetry-demo-trial), top-1 | History ranker 0/1, frozen ranker 0/1 vs BARO 1/1 |
 | Public benchmark | [Loghub](docs/BENCHMARKS.md#loghub-20-grouping-at-scale), mean grouping accuracy on 9 unseen systems, original 2k sample | Legacy 0.229000 vs current 0.812778 |
 | Public benchmark | [Loghub template grouping](docs/BENCHMARKS.md#template-grouping), alert reduction | 96.70% |
 | Public benchmark | [Public postmortems](docs/BENCHMARKS.md#public-postmortem-retrieval), hybrid macro precision@3 | 0.280 |
@@ -56,7 +60,7 @@ for suite in anomaly embeddings ranker; do
 done
 ```
 
-Local results (passed / skipped) — backend 559 / 5, services 41 / 0, frontend 70 / 4, agent 3 / 1, datagen 25 / 0, feasibility and LLM 27 / 0, anomaly 3 / 0, embeddings 6 / 0, ranker 5 / 0.
+Local results (passed / skipped) — backend 572 / 5, services 41 / 0, frontend 70 / 4, agent 3 / 1, datagen 25 / 0, feasibility and LLM 27 / 0, anomaly 3 / 0, embeddings 6 / 0, ranker 8 / 0.
 
 ## Current limitations
 

@@ -88,3 +88,5 @@ Thumbs.db
 /datasets/feedback/
 /datasets/splits-feedback.json
 *.db.writer.lock
+
+/datasets/otel-demo/

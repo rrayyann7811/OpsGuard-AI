@@ -61,6 +61,8 @@ jobs:
             ${{ runner.temp }}/storm.json
 
   compose:
+    env:
+      COMPOSE_FILE: compose.yaml:compose.ci.yaml
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -83,6 +85,8 @@ jobs:
           export SMOKE_PASSWORD=$(openssl rand -hex 24)
           printf '%s\n%s\n' "$SMOKE_PASSWORD" "$SMOKE_PASSWORD" | docker compose exec -T backend python -m app.users_cli create smoke@example.org --role viewer
           docker compose --profile proxy cp caddy:/data/caddy/pki/authorities/local/root.crt "$RUNNER_TEMP/root.crt"
+          binding=$(docker compose --profile proxy port caddy 443)
+          export SMOKE_ORIGIN="https://localhost:${binding##*:}"
           SSL_CERT_FILE="$RUNNER_TEMP/root.crt" python3 smoke.py
       - name: Verify login used the forwarded peer and ignored the supplied address
         run: |

@@ -10,7 +10,7 @@ class BodyLimit:
         if scope["type"] != "http" or scope["method"] not in ("POST", "PATCH"):
             return await self.app(scope, receive, send)
         limit = self.batch_limit if scope["path"] == "/api/incidents/events/batch" else self.limit
-        if scope["path"] in ("/api/integrations/github", "/api/integrations/sentry", "/api/integrations/alertmanager", "/v1/logs"):
+        if scope["path"] in ("/api/integrations/github", "/api/integrations/sentry", "/api/integrations/alertmanager", "/v1/logs", "/v1/metrics"):
             limit = 1024 * 1024
         chunks, size = [], 0
         while True:

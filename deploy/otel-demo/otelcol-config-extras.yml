@@ -1,0 +1,31 @@
+connectors:
+  span_metrics/opsguard:
+    namespace: traces.span.metrics
+    aggregation_temporality: AGGREGATION_TEMPORALITY_DELTA
+    metrics_flush_interval: 10s
+    histogram:
+      unit: ms
+      explicit:
+        buckets: [5ms, 10ms, 25ms, 50ms, 100ms, 250ms, 500ms, 1s, 2s, 5s, 10s]
+    exclude_dimensions: [span.name]
+    exemplars:
+      enabled: false
+exporters:
+  otlp_http/opsguard:
+    endpoint: ${env:OPSGUARD_ENDPOINT}
+    headers:
+      Authorization: "Bearer ${env:INCIDENT_WEBHOOK_TOKEN}"
+    compression: gzip
+    sending_queue:
+      enabled: false
+service:
+  pipelines:
+    traces/opsguard:
+      receivers: [otlp]
+      exporters: [span_metrics/opsguard]
+    metrics/opsguard:
+      receivers: [span_metrics/opsguard]
+      exporters: [otlp_http/opsguard]
+    logs/opsguard:
+      receivers: [otlp]
+      exporters: [otlp_http/opsguard]
