@@ -1676,3 +1676,46 @@ by itself filter routine errors on neighbouring services.
 The separate feasibility replay (`bash benchmarks/feasibility/run.sh --skip-load`)
 retained 0.9930 grouping accuracy before and after, with 118 groups
 from 3,573 events.
+
+### Requiring a firing SLO alert at outage opening
+
+We reran `scripts/slo_replay.py` with the same frozen predictions, incident
+signatures, compressed burn windows and 30-second grouping ticks used for
+PR #25. The replay checks whether an alert was firing **at the tick**,
+including when the recording contains a later resolution. A firing alert
+and a directly affected neighbour must coincide within the 120-second
+start window. Incidents can precede the alert. An alert that clears before
+a qualifying tick cannot open an outage.
+
+| Measure | test | test_b (batch-5000) |
+|---|---:|---:|
+| Baselines with an outage, PR #25 → gated | 4/4 → 0/4 | 18/20 → 3/20 |
+| Faults with exactly one outage, PR #25 → gated | 17/36 → 16/36 | 80/80 → 77/80 |
+| Faults with no outage and no burn alert at any point | 10/36 | 0/80 |
+| Faults with a burn alert but no qualifying outage | 10/36 | 3/80 |
+| Faults with multiple outages | 0/36 | 0/80 |
+| Outage origin top-1 on all multi-service faults | 10/28 (35.7%) | 54/80 (67.5%) |
+| Standalone ranker on those multi-service faults | 16/28 (57.1%) | 55/80 (68.8%) |
+| Origin top-1 among multi-service faults that formed an outage | 10/16 (62.5%) | 54/77 (70.1%) |
+
+The no-alert count includes every run with zero burn episodes. A run with
+an early page counts as alerted here. An alert alone is insufficient
+without an eligible neighbour at a grouping tick. Three synthetic
+test_b baselines still met both conditions, so this signal remains an
+imperfect proxy for user impact. Results depend on compressed windows,
+synthetic traffic, available dependency edges and full-run predictions.
+
+**Why PR #25 reported 39.3% while the ranker got 21/36.** Replaying the
+prior revision showed that five of the ranker's 21 correct predictions
+were on the eight single-service faults. That leaves 16 correct predictions
+on 28 multi-service faults. Ten of those 28 runs had no outage, including
+five that the ranker got right. The end-to-end metric counts missing
+outages as misses, leaving 11/28 (39.3%). On the 18 multi-service runs
+with an outage, the earliest outage and standalone ranker agreed on all
+11 hits and seven misses. Of those 18 runs, 17 formed exactly one outage.
+The new gate leaves six correct multi-service ranker predictions without
+an outage on test, giving 10/28.
+
+The separate feasibility replay (`bash benchmarks/feasibility/run.sh --skip-load`)
+retained 0.9930 grouping accuracy before and after, with 118 predicted
+groups from 3,573 events.

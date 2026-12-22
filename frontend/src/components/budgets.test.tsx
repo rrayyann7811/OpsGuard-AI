@@ -50,6 +50,11 @@ it('shows budgets and timelines to viewers and allows admin edits', async () => 
     await act(async () => root.render(render('viewer')));
     expect(host.textContent).toContain('75.0% remaining');
     expect(host.textContent).toContain('incident:123');
+    expect(host.textContent).toContain(
+      'Services without an SLO can join an outage but cannot start one',
+    );
+    expect(host.querySelector('a[href="/#slos"]')).not.toBeNull();
+    expect(host.querySelector('#slos')).not.toBeNull();
     expect(host.querySelector('form')).toBeNull();
     await act(async () => root.render(render('admin')));
     await act(async () => host.querySelector('form')!.requestSubmit());

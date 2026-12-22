@@ -34,10 +34,19 @@ episodes after restart. There is no backfill of pages during downtime.
 
 Viewers can read `GET /api/outages` or open **Overview → Outages**.
 Incident detail includes nullable `outage_id`. Members are ordered by UTC
-start and show the latest status. An outage opens only when at least two distinct affected services share
-a direct `depends_on` edge in either direction. Incidents and SLO alerts
-both count. A pending incident keeps a null outage ID and generates no
-outage notifications. Alert notifications continue independently.
+start and show the latest status. An outage opens only when a service
+has a firing burn alert and a directly connected service has an incident
+or another firing alert. Either direction of `depends_on` qualifies.
+Services without SLOs can join an outage but cannot start one. Admins
+can follow **Set SLOs** on the outages page to configure targets.
+
+Incidents can precede the alert. Until the group qualifies they keep a
+null outage ID and produce no outage notifications. An unassigned alert
+that has resolved by the grouping tick cannot open an outage, even if
+a neighbour arrives within the original window. Alert notifications
+continue independently. After opening, the outage can acquire affected
+neighbours while open, even if the alert clears. Closed outages cannot
+acquire new members.
 
 Every 30 seconds, only unassigned starts in the last
 `OUTAGE_WINDOW_SECONDS` (default 120, inclusive) qualify for grouping and

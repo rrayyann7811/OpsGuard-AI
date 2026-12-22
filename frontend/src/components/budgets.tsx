@@ -62,6 +62,7 @@ export function Budgets() {
   const { data, error } = usePolling<{ items: Item[]; windows: number[] }>('/api/slos');
   return (
     <Panel
+      id="slos"
       title="Error budgets"
       description="Remaining over seven days of available data · Burn rates by window"
       action={

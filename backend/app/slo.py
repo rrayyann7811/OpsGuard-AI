@@ -3,7 +3,7 @@ from decimal import Decimal
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, Field
-from sqlalchemy import select, func, case, or_
+from sqlalchemy import select, func, case
 from app.accounts import audit
 from app.config import get_settings
 from app.database import get_db, lock_write
@@ -250,18 +250,11 @@ def reconcile(db, config, at, predictor):
     active = select(Outage.id).where(Outage.resolved.is_(None))
 
     # Assigned rows still need status propagation after their joining window.
-    def candidates(model, start, live):
+    def candidates(model, start):
         yield from db.scalars(
             select(model).where(recent_unassigned(model, start, at, span))
         )
-        yield from db.scalars(
-            select(model).where(
-                or_(
-                    model.outage_id.in_(active),
-                    model.outage_id.is_not(None) & live,
-                )
-            )
-        )
+        yield from db.scalars(select(model).where(model.outage_id.in_(active)))
 
     pending = {}
     assigned = {}
@@ -275,15 +268,19 @@ def reconcile(db, config, at, predictor):
         else:
             assigned.setdefault(row.outage_id, []).append((member, row))
 
-    for i in candidates(Incident, Incident.first_seen, Incident.status != "RESOLVED"):
+    for i in candidates(Incident, Incident.first_seen):
         collect(i, "incident:" + i.id, i.first_seen, i.service_name, i.status)
-    for a in candidates(Alert, Alert.started, Alert.resolved.is_(None)):
+    for a in candidates(Alert, Alert.started):
+        # Offline replay loads whole episodes, including future resolution times.
+        firing = a.resolved is None or a.resolved > at
+        if not firing and a.outage_id is None:
+            continue
         collect(
             a,
             f"alert:{a.id}",
             a.started,
             a.service,
-            "RESOLVED" if a.resolved else "FIRING",
+            "FIRING" if firing else "RESOLVED",
         )
     if not pending and not assigned:
         return
@@ -336,15 +333,13 @@ def reconcile(db, config, at, predictor):
                         pending.setdefault(name, []).append((member, row))
         return sorted(batch, key=lambda pair: (pair[0]["time"], pair[0]["key"]))
 
-    # A recent member may be up to one additional span after an existing start.
-    query = (
+    # Only open outages can acquire neighbours. A closed outage must not
+    # reopen on background noise after its alert has cleared.
+    groups = db.scalars(
         select(Outage)
-        .where(or_(Outage.resolved.is_(None), Outage.started >= at - 2 * span))
+        .where(Outage.resolved.is_(None))
         .order_by(Outage.started, Outage.id)
     )
-    groups = list(db.scalars(query))
-    loaded = {g.id for g in groups}
-    groups.extend(db.get(Outage, uid) for uid in assigned.keys() - loaded)
     for group in groups:
         updates = assigned.get(group.id, [])
         if pending:
@@ -357,11 +352,14 @@ def reconcile(db, config, at, predictor):
             )
         persist(group, updates)
 
-    while pending:
-        # A seed is included only if reached back through an affected neighbour.
-        seed = next(iter(pending))
-        batch = expand([seed])
-        if batch:
-            persist(None, batch)
-        else:
-            pending.pop(seed)
+    # expand reaches the seed again only through a distinct affected neighbour.
+    seeds = [
+        name
+        for name, rows in pending.items()
+        if any(isinstance(row, Alert) for _, row in rows)
+    ]
+    for seed in seeds:
+        if seed in pending:
+            batch = expand([seed])
+            if batch:
+                persist(None, batch)

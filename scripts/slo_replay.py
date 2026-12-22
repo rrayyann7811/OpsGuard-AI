@@ -141,12 +141,20 @@ if __name__ == "__main__":
                 continue
             stats["fault"] += 1
             stats["exactly_one"] += n == 1
+            stats["no_alert"] += not n and not pages
+            stats["alert_without_outage"] += bool(pages) and not n
+            stats["multiple"] += n > 1
+            assert not n or pages
             stats["one_service"] += count == 1
             stats["no_services"] += count == 0
             if count < 2:
                 assert n == 0
             else:
                 stats["multi"] += 1
+                stats["multi_with_outage"] += bool(n)
+                stats["rank_without_outage"] += (
+                    not n and rank == label["root_cause_service"]
+                )
                 stats["origin"] += origin == label["root_cause_service"]
                 stats["rank"] += rank == label["root_cause_service"]
             start = stamp(label["fault_start"])
