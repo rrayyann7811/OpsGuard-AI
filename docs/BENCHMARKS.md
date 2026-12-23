@@ -1966,7 +1966,7 @@ overlapped all three intervals. It is counted once across the campaign.
 Seed 44 added the payment run to training and held out cart. No method
 abstained. Both rankers missed cart (0/0 discordant pairs, exact p = 1).
 One held-out fault cannot establish whether learning from history helps.
-Run the full campaign before drawing comparisons across fault types.
+See the [full campaign](#full-astronomy-shop-campaign) for results by fault type.
 
 ### Calibrated Astronomy Shop smoke
 
@@ -2022,3 +2022,64 @@ weights window p95s by requests. The latency objective was 95% throughout.
 | recommendation | 0.496 | 0.000 | 250 | 99 | 313 | 14 |
 | shipping | 0.592 | 0.000 | 100 | 99 | 125 | 17 |
 | telemetry-docs | 0.200 | 0.000 | 5 | 99 | 50 | 10 |
+
+### Full Astronomy Shop campaign
+
+On 23 December 2026 the [trial](../deploy/otel-demo/README.md) ran 35
+five-minute intervals with seed 42, including 28 injected faults across
+six flags and seven no-flag baselines. Docker had 5.4 GB on an 8 GB Mac.
+Minimal mode excluded Kafka, accounting and fraud detection. Locust ran
+25 users with browser traffic disabled. Each run had a 120-second quiet
+period. The compressed burn windows were 120/60 and 240/120 seconds,
+with a 30-second recovery hold and alert-only outage recovery.
+
+**Calibration.** The 30-minute warm-up (03:24–03:54 UTC) covered 100% of
+expected telemetry slots. All 16 observed services received 99% availability
+and 95% latency objectives. Only flagd recorded errors (6/28,072).
+Across services the estimated p95 ranged from 5 to 250 ms, latency limits
+from 50 to 313 ms and minimum request counts from 10 to 100. The table
+shows the six fault targets. The estimate uses request-weighted window p95s.
+
+| Service | Requests | Estimated p95 (ms) | Latency limit (ms) | Minimum requests |
+| --- | ---: | ---: | ---: | ---: |
+| ad | 941 | 25 | 50 | 15 |
+| cart | 4,831 | 50 | 63 | 80 |
+| email | 527 | 100 | 125 | 10 |
+| payment | 528 | 10 | 50 | 10 |
+| product-catalog | 9,809 | 50 | 63 | 100 |
+| recommendation | 773 | 50 | 63 | 12 |
+
+**Detection.** New SLO alerts started in 16/28 fault runs (57.1%, 95%
+Wilson interval [39.1%, 73.5%]), with 46 alerts and 17 outages. Incident
+events appeared in 25/28 runs. Median time from injection to the first
+incident event was 6.51 s and to the first alert was 94.25 s, each among
+runs with that signal. Baselines had 0/7 runs with alerts, zero outages
+and 1/7 with incident events.
+
+**Root cause ranking.** Across all faults BARO ranked the injected service
+first in 6/28 cases and the frozen ranker in 5/28 (3 frozen wins, 4 losses,
+exact McNemar p = 1.0). The seed-42 split added 14 labeled faults to the
+training corpus. On the other 14, BARO and the frozen ranker each scored
+4/14 and the history-trained ranker scored 9/14 (64.3%, 95% Wilson interval
+[38.8%, 83.7%]). Against each comparator history had 5 wins and 0 losses.
+
+The evaluator counts any new SLO alert during a run as a detection.
+Delay is the median first-alert delay in seconds among detections.
+Top-1 denominators include missed detections. The last three columns use
+only held-out faults.
+
+| Flag | Detected | Delay (s) | BARO | Frozen | Held BARO | Held frozen | Held history |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| adHighCpu | 1/5 | 130.42 | 1/5 | 0/5 | 1/1 | 0/1 | 1/1 |
+| cartFailure | 5/5 | 91.34 | 2/5 | 0/5 | 0/1 | 0/1 | 1/1 |
+| emailMemoryLeak | 0/5 | n/a | 1/5 | 0/5 | 1/2 | 0/2 | 1/2 |
+| paymentFailure | 5/5 | 31.90 | 1/5 | 4/5 | 1/4 | 3/4 | 4/4 |
+| productCatalogFailure | 4/4 | 145.96 | 0/4 | 0/4 | 0/3 | 0/3 | 0/3 |
+| recommendationCacheFailure | 1/4 | 212.54 | 1/4 | 1/4 | 1/3 | 1/3 | 2/3 |
+
+**Limitations.** These injected faults repeat a small set of scenarios in
+minimal mode without Kafka. Compressed alert windows affect detection and
+delay, so production performance remains unknown. Only 14 faults were
+held out, with one to four examples per flag. Both exact two-sided paired
+tests gave p = 0.0625, which is above 0.05. The observed history advantage
+is inconclusive.

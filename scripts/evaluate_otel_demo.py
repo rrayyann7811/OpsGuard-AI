@@ -84,6 +84,7 @@ def extract(db, label, path):
     return dict(
         path=path,
         target=label["service"],
+        flag=label.get("flag") or label["service"],
         alerts=len(alerts),
         overlapping=overlapping,
         event_delay=(event_times[0] - start).total_seconds() if event_times else None,
@@ -209,6 +210,31 @@ def table(runs, methods):
                 )
 
 
+def per_flag(runs):
+    def hits(group, method):
+        count = sum(r["target"] in r[method][:1] for r in group)
+        return f"{count}/{len(group)}" if group else "n/a"
+
+    print(
+        "Flag | detected | median alert (s) | BARO | frozen | held BARO | held frozen | held history"
+    )
+    for flag in sorted({r["flag"] for r in runs if r["target"]}):
+        group = [r for r in runs if r["flag"] == flag and r["target"]]
+        held = [r for r in group if "history" in r]
+        delays = [r["delay"] for r in group if r["delay"] is not None]
+        print(
+            flag,
+            f"{len(delays)}/{len(group)}",
+            f"{median(delays):.2f}" if delays else "n/a",
+            hits(group, "BARO"),
+            hits(group, "frozen"),
+            hits(held, "BARO"),
+            hits(held, "frozen"),
+            hits(held, "history"),
+            sep=" | ",
+        )
+
+
 def evaluate(runs, seed):
     summary(runs)
     if not any(r["target"] for r in runs):
@@ -232,6 +258,7 @@ def evaluate(runs, seed):
     predict_cases(fitted, corpus, held, "history")
     print("Held-out half, seed", seed, "added faults", len(extra))
     table(held, ["BARO", "frozen", "history"])
+    per_flag(runs)
 
 
 def main():
