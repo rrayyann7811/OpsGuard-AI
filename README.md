@@ -33,10 +33,13 @@ The public dashboard uses a stateless, read-only API. Empty counts say nothing a
 | Public benchmark | [RCAEval Sock Shop](docs/BENCHMARKS.md#frozen-rcaeval-transfer), held-out cases, top-1 | Ranker 10/18 vs BARO 11/18 |
 | Public benchmark | [RCAEval Online Boutique](docs/BENCHMARKS.md#frozen-rcaeval-transfer), unseen system, top-1 | Ranker 46/90 vs BARO 46/90 |
 | Public benchmark | [RCAEval Train Ticket](docs/BENCHMARKS.md#frozen-rcaeval-transfer), unseen system, top-1 | Ranker 16/90 vs BARO 12/90 |
-| Third-party demo, injected faults | [Original Astronomy Shop smoke](docs/BENCHMARKS.md#opentelemetry-demo-trial), new SLO alerts | 1/2 faults, 3 alerts in 1 baseline |
-| Third-party demo, injected faults | [Calibrated Astronomy Shop smoke](docs/BENCHMARKS.md#calibrated-astronomy-shop-smoke), new SLO alerts | 2/2 faults, 0 alerts in 1 baseline |
-| Third-party demo, injected faults | [Original Astronomy Shop smoke](docs/BENCHMARKS.md#opentelemetry-demo-trial), top-1 | Frozen ranker 0/2 vs BARO 1/2 |
-| Third-party demo, injected faults | [Original Astronomy Shop held-out cart fault](docs/BENCHMARKS.md#opentelemetry-demo-trial), top-1 | History ranker 0/1, frozen ranker 0/1 vs BARO 1/1 |
+| Third-party software, injected faults | [Full Astronomy Shop campaign](docs/BENCHMARKS.md#full-astronomy-shop-campaign), new SLO alerts | 16/28 faults, 0/7 baselines |
+| Third-party software, injected faults | [Full Astronomy Shop campaign](docs/BENCHMARKS.md#full-astronomy-shop-campaign), all faults, top-1 | Frozen ranker 5/28 vs BARO 6/28 |
+| Third-party software, injected faults | [Full Astronomy Shop campaign](docs/BENCHMARKS.md#full-astronomy-shop-campaign), held-out top-1 | History ranker 9/14, frozen ranker 4/14, BARO 4/14 (history vs each p = 0.0625) |
+| Third-party software, injected faults | [Original Astronomy Shop smoke](docs/BENCHMARKS.md#opentelemetry-demo-trial), new SLO alerts | 1/2 faults, 3 alerts in 1 baseline |
+| Third-party software, injected faults | [Calibrated Astronomy Shop smoke](docs/BENCHMARKS.md#calibrated-astronomy-shop-smoke), new SLO alerts | 2/2 faults, 0 alerts in 1 baseline |
+| Third-party software, injected faults | [Original Astronomy Shop smoke](docs/BENCHMARKS.md#opentelemetry-demo-trial), top-1 | Frozen ranker 0/2 vs BARO 1/2 |
+| Third-party software, injected faults | [Original Astronomy Shop held-out cart fault](docs/BENCHMARKS.md#opentelemetry-demo-trial), top-1 | History ranker 0/1, frozen ranker 0/1 vs BARO 1/1 |
 | Public benchmark | [Loghub](docs/BENCHMARKS.md#loghub-20-grouping-at-scale), mean grouping accuracy on 9 unseen systems, original 2k sample | Legacy 0.229000 vs current 0.812778 |
 | Public benchmark | [Loghub template grouping](docs/BENCHMARKS.md#template-grouping), alert reduction | 96.70% |
 | Public benchmark | [Public postmortems](docs/BENCHMARKS.md#public-postmortem-retrieval), hybrid macro precision@3 | 0.280 |

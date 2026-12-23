@@ -1,0 +1,4 @@
+services:
+  load-generator:
+    environment:
+      LOCUST_BROWSER_TRAFFIC_ENABLED: "false"

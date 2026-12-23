@@ -422,3 +422,54 @@ def test_upgrade_discards_legacy_lock_but_preserves_account_and_session(
         )
         assert db.get(LoginSession, "existing-session").email == owner.email
         assert db.scalar(select(accounts.LoginLimit)) is None
+
+
+def test_cli_password_stdin(api, monkeypatch):
+    from io import StringIO
+
+    client, factory, settings = api
+    settings.auth_required = True
+    monkeypatch.setattr(users_cli, "SessionLocal", factory)
+    monkeypatch.setattr(users_cli, "engine", factory.kw["bind"])
+    for command, options, password in [
+        ("create", ["--role", "admin"], "first password"),
+        ("reset-password", [], PASSWORD),
+    ]:
+        args = ["users_cli", command, "admin@example.org", *options, "--password-stdin"]
+        monkeypatch.setattr("sys.argv", args)
+        monkeypatch.setattr("sys.stdin", StringIO(password + "\n"))
+        with patch("getpass.getpass", side_effect=AssertionError):
+            users_cli.main()
+    signin(client)
+
+
+@pytest.mark.parametrize(
+    "tty,line,extra",
+    [
+        (True, PASSWORD, []),
+        (False, "", []),
+        (False, "x" * 257, []),
+        (False, PASSWORD, ["value"]),
+    ],
+)
+def test_cli_rejects_invalid_stdin(monkeypatch, tty, line, extra):
+    from io import StringIO
+
+    stream = StringIO(line)
+    monkeypatch.setattr(stream, "isatty", lambda: tty)
+    monkeypatch.setattr("sys.stdin", stream)
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "users_cli",
+            "reset-password",
+            "admin@example.org",
+            "--password-stdin",
+            *extra,
+        ],
+    )
+    with pytest.raises(SystemExit) as error:
+        users_cli.main()
+    assert error.value.code == 2
+    if tty:
+        assert stream.tell() == 0

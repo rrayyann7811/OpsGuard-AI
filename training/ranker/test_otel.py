@@ -108,3 +108,22 @@ def test_extract_half_open_utc_and_preexisting_outage(tmp_path):
         assert run["alerts"] == 1 and run["delay"] == 2
         assert run["outages"] == 0 and len(run["overlapping"]) == 1
         assert len(RCA["load"](run["path"])[1]) == 3
+
+
+def test_per_flag_denominators(capsys):
+    from scripts.evaluate_otel_demo import per_flag
+
+    fault = dict(
+        flag="cartFailure", target="cart", delay=None, BARO=["cart"], frozen=[]
+    )
+    per_flag(
+        [
+            dict(flag=None, target=None),
+            fault,
+            dict(fault, delay=0, history=["cart"]),
+            dict(fault, flag="other"),
+        ]
+    )
+    output = capsys.readouterr().out
+    assert "cartFailure | 1/2 | 0.00 | 2/2 | 0/2 | 1/1 | 0/1 | 1/1" in output
+    assert "other | 0/1 | n/a | 1/1 | 0/1 | n/a | n/a | n/a" in output

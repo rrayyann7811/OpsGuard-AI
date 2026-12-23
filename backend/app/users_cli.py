@@ -2,6 +2,7 @@
 
 import argparse
 import getpass
+import sys
 
 from fastapi import HTTPException
 from pydantic import ValidationError
@@ -32,17 +33,29 @@ def main():
     create = commands.add_parser("create")
     create.add_argument("email")
     create.add_argument("--role", choices=ROLES, required=True)
-    for name in ("unlock", "reset-password"):
-        commands.add_parser(name).add_argument("email")
+    reset = commands.add_parser("reset-password")
+    reset.add_argument("email")
+    commands.add_parser("unlock").add_argument("email")
+    for command in (create, reset):
+        command.add_argument(
+            "--password-stdin",
+            action="store_true",
+            help="Read one password line from non-terminal stdin without confirmation",
+        )
     args = parser.parse_args()
     email = args.email.strip().lower()
     actor = "cli:" + getpass.getuser()
     password_hash = None
     try:
         if args.command != "unlock":
-            password = getpass.getpass("Password (12–256 characters): ")
-            if password != getpass.getpass("Confirm password: "):
-                parser.error("Passwords differ")
+            if args.password_stdin:
+                if sys.stdin.isatty():
+                    parser.error("--password-stdin requires non-terminal input")
+                password = sys.stdin.readline(259).removesuffix("\n").removesuffix("\r")
+            else:
+                password = getpass.getpass("Password (12–256 characters): ")
+                if password != getpass.getpass("Confirm password: "):
+                    parser.error("Passwords differ")
             if not 12 <= len(password) <= 256:
                 parser.error("Password must contain 12–256 characters")
             if args.command == "reset-password":
